@@ -1,15 +1,18 @@
 package com.example.bedtimebridge
 
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -18,22 +21,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.bedtimebridge.data.AntigravityBridgeClient
-import com.example.bedtimebridge.util.CircadianSoundEngine
-import com.example.bedtimebridge.util.CircadianSoundscape
+import com.example.bedtimebridge.util.TonieStoryEngine
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-// OLED Deep Night Colors (Zero Blue Light)
+// OLED Deep Night Colors (Zero Blue Light Emission)
 val AmberGlow = Color(0xFFFF9500)
-val CrimsonWarm = Color(0xFFFF453A)
 val MintCalm = Color(0xFF30D158)
 val OledPitchBlack = Color(0xFF000000)
 val OledDarkSurface = Color(0xFF0C0C0E)
@@ -42,39 +45,104 @@ val TextDim = Color(0xFF636366)
 val TextMutedWarm = Color(0xFFA1A1A6)
 val TextWarmWhite = Color(0xFFF2F2F7)
 
-enum class BedtimeTab {
-    NIGHTSTAND,
-    ROUTINE_CHECKLIST,
-    ASK_AGY
-}
-
 class MainActivity : ComponentActivity() {
+
+    private val autoLaunchSleepTrigger = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            val scope = rememberCoroutineScope()
-            var currentTab by remember { mutableStateOf(BedtimeTab.NIGHTSTAND) }
-            var isAudioPlaying by remember { mutableStateOf(false) }
-            var selectedSoundscape by remember { mutableStateOf(CircadianSoundscape.DAWN_CHIMES) }
-            var selectedTimerMinutes by remember { mutableStateOf<Int?>(30) }
-            var remainingSeconds by remember { mutableIntStateOf(0) }
 
-            // Live Time updates
+        // Ensure app can wake screen and show over lockscreen when docked on Qi stand
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+
+        checkAutoLaunchIntent(intent)
+
+        setContent {
+            val context = LocalContext.current
+            val tonieState by TonieStoryEngine.playbackState.collectAsState()
+            var isSleepScreenActive by remember { mutableStateOf(autoLaunchSleepTrigger.value) }
+
+            // Toddler Touch-Lock State (Requires 3-second continuous hold to exit sleep screen)
+            var isHoldTouching by remember { mutableStateOf(false) }
+            var holdProgress by remember { mutableFloatStateOf(0f) }
+
+            // Hardware 1% Ultra-Dim Brightness Override
+            LaunchedEffect(isSleepScreenActive) {
+                setUltraDimBrightness(isSleepScreenActive)
+            }
+
+            // Sync with auto-launch trigger if docked while running
+            LaunchedEffect(autoLaunchSleepTrigger.value) {
+                if (autoLaunchSleepTrigger.value) {
+                    isSleepScreenActive = true
+                    autoLaunchSleepTrigger.value = false
+                }
+            }
+
+            // Continuous Touch-Lock Timer
+            LaunchedEffect(isHoldTouching) {
+                if (isHoldTouching) {
+                    val startTime = System.currentTimeMillis()
+                    val targetMs = 3000L
+                    while (isHoldTouching) {
+                        val elapsed = System.currentTimeMillis() - startTime
+                        holdProgress = (elapsed.toFloat() / targetMs).coerceIn(0f, 1f)
+                        if (holdProgress >= 1f) {
+                            // Unlocked after full 3-second intentional hold
+                            isSleepScreenActive = false
+                            holdProgress = 0f
+                            isHoldTouching = false
+                            break
+                        }
+                        delay(25L)
+                    }
+                } else {
+                    holdProgress = 0f
+                }
+            }
+
+            // Live Time updates & Periodic Volume Ceiling Enforcement
             var currentTime by remember {
                 mutableStateOf(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()))
             }
             var currentAmPm by remember {
                 mutableStateOf(SimpleDateFormat("a", Locale.getDefault()).format(Date()))
             }
+            var currentHour24 by remember {
+                mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+            }
 
             LaunchedEffect(Unit) {
+                TonieStoryEngine.loadPlaylist()
+                TonieStoryEngine.enforceBedtimeVolume(context)
+
+                // Auto-start Tonie stories loop if not already playing
+                if (!tonieState.isPlaying) {
+                    TonieStoryEngine.playTrack(context, 0)
+                }
+
                 while (true) {
                     val now = Date()
+                    val cal = Calendar.getInstance()
                     currentTime = SimpleDateFormat("h:mm", Locale.getDefault()).format(now)
                     currentAmPm = SimpleDateFormat("a", Locale.getDefault()).format(now)
-                    delay(5000L)
+                    currentHour24 = cal.get(Calendar.HOUR_OF_DAY)
+                    TonieStoryEngine.enforceBedtimeVolume(context)
+                    delay(3000L)
                 }
             }
+
+            // 7:00 AM OK-To-Wake condition (7:00 AM - 6:59 PM = Daytime Wake, 7:00 PM - 6:59 AM = Night Sleep)
+            val isOkToWake = currentHour24 in 7..18
 
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -83,419 +151,384 @@ class MainActivity : ComponentActivity() {
                     primary = AmberGlow
                 )
             ) {
-                Scaffold(
-                    bottomBar = {
-                        NavigationBar(containerColor = OledPitchBlack) {
-                            NavigationBarItem(
-                                selected = currentTab == BedtimeTab.NIGHTSTAND,
-                                onClick = { currentTab = BedtimeTab.NIGHTSTAND },
-                                label = { Text("NIGHTSTAND", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
-                                icon = { Text("🌙", fontSize = 18.sp) },
-                                colors = NavigationBarItemDefaults.colors(selectedTextColor = AmberGlow, selectedIconColor = AmberGlow)
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == BedtimeTab.ROUTINE_CHECKLIST,
-                                onClick = { currentTab = BedtimeTab.ROUTINE_CHECKLIST },
-                                label = { Text("ROUTINE", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
-                                icon = { Text("📋", fontSize = 18.sp) },
-                                colors = NavigationBarItemDefaults.colors(selectedTextColor = AmberGlow, selectedIconColor = AmberGlow)
-                            )
-                            NavigationBarItem(
-                                selected = currentTab == BedtimeTab.ASK_AGY,
-                                onClick = { currentTab = BedtimeTab.ASK_AGY },
-                                label = { Text("ASK AGY", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
-                                icon = { Text("🧠", fontSize = 18.sp) },
-                                colors = NavigationBarItemDefaults.colors(selectedTextColor = AmberGlow, selectedIconColor = AmberGlow)
-                            )
-                        }
-                    }
-                ) { padding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(padding)
-                            .background(OledPitchBlack)
-                    ) {
-                        when (currentTab) {
-                            BedtimeTab.NIGHTSTAND -> {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    // Top Nest Telemetry Pill
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .background(OledDarkSurface)
-                                            .border(1.dp, OledBorder, RoundedCornerShape(20.dp))
-                                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(MintCalm)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "NEST CAM: THEO SLEEPING • 0 STIRS",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 11.sp,
-                                            color = TextMutedWarm,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(OledPitchBlack)
+                ) {
+                    if (isSleepScreenActive) {
+                        // Fullscreen Zero-Distraction Ambient OLED Sleep Display (100% Black Pixels + 1% Ultra-Dim)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(OledPitchBlack)
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        isHoldTouching = true
+                                        waitForUpOrCancellation()
+                                        isHoldTouching = false
                                     }
-
-                                    Spacer(modifier = Modifier.weight(0.6f))
-
-                                    // Giant Dim OLED Clock
-                                    Row(
-                                        verticalAlignment = Alignment.Bottom
-                                    ) {
-                                        Text(
-                                            text = currentTime,
-                                            fontSize = 80.sp,
-                                            fontWeight = FontWeight.ExtraLight,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = AmberGlow,
-                                            letterSpacing = (-2).sp
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = currentAmPm,
-                                            fontSize = 20.sp,
-                                            color = TextDim,
-                                            modifier = Modifier.padding(bottom = 16.dp)
-                                        )
-                                    }
-
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(if (isOkToWake) R.drawable.ic_wake_sun else R.drawable.ic_sleep_moon),
+                                    contentDescription = "Sleep Icon",
+                                    modifier = Modifier.size(110.dp)
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Row(verticalAlignment = Alignment.Bottom) {
                                     Text(
-                                        text = "Target Wake: 6:30 AM CST (5:00 AM Bridge Ready)",
+                                        text = currentTime,
+                                        fontSize = 96.sp,
+                                        fontWeight = FontWeight.Thin,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (isOkToWake) MintCalm else AmberGlow.copy(alpha = 0.85f),
+                                        letterSpacing = (-4).sp
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = currentAmPm,
+                                        fontSize = 24.sp,
+                                        color = TextDim,
+                                        modifier = Modifier.padding(bottom = 18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = if (isOkToWake) "☀️ 7:00 AM • OK TO WAKE UP!" else "🌙 Night time • Stay cozy in bed",
+                                    fontSize = 17.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isOkToWake) MintCalm else AmberGlow.copy(alpha = 0.7f)
+                                )
+
+                                if (tonieState.isPlaying) {
+                                    Spacer(modifier = Modifier.height(28.dp))
+                                    Text(
+                                        text = "📖 ${tonieState.currentTrackTitle}",
+                                        fontSize = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = TextDim.copy(alpha = 0.8f),
+                                        maxLines = 1
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(36.dp))
+
+                                // Dynamic Touch-Lock Feedback
+                                if (holdProgress > 0f) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        LinearProgressIndicator(
+                                            progress = { holdProgress },
+                                            modifier = Modifier
+                                                .width(180.dp)
+                                                .height(6.dp)
+                                                .clip(RoundedCornerShape(3.dp)),
+                                            color = AmberGlow,
+                                            trackColor = OledBorder
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        val remainingSec = String.format(Locale.US, "%.1f", (1f - holdProgress) * 3f)
+                                        Text(
+                                            text = "Unlocking... Hold for ${remainingSec}s",
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = AmberGlow
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "🔒 Touch Lock Active • Hold 3s to view controls",
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = TextDim.copy(alpha = 0.45f)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        // Main Focused All-Night Player View
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 20.dp, vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            // Top Nest Cam / Audio Status Pill
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(OledDarkSurface)
+                                    .border(1.dp, OledBorder, RoundedCornerShape(20.dp))
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (tonieState.isPlaying) MintCalm else AmberGlow)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (tonieState.isPlaying) "TONIE STORIES LOOPING ALL NIGHT" else "TONIE AUDIO PAUSED",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = TextMutedWarm,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Volume Ceiling Pill
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(OledDarkSurface.copy(alpha = 0.6f))
+                                    .border(1.dp, OledBorder, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "🔊 BEDTIME VOLUME: 72% ROOM PROJECTION (STEP 18/25)",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    color = AmberGlow.copy(alpha = 0.85f),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.weight(0.2f))
+
+                            // Custom Sleeping Moon / Wake Sun Graphic
+                            Image(
+                                painter = painterResource(if (isOkToWake) R.drawable.ic_wake_sun else R.drawable.ic_sleep_moon),
+                                contentDescription = "Sleep Icon",
+                                modifier = Modifier.size(68.dp)
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            // Giant Dim OLED Clock
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = currentTime,
+                                    fontSize = 76.sp,
+                                    fontWeight = FontWeight.ExtraLight,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isOkToWake) MintCalm else AmberGlow,
+                                    letterSpacing = (-2).sp
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = currentAmPm,
+                                    fontSize = 20.sp,
+                                    color = TextDim,
+                                    modifier = Modifier.padding(bottom = 14.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = if (isOkToWake) "☀️ 7:00 AM • OK TO WAKE UP!" else "Target Wake: 7:00 AM CST (Stay Cozy in Bed 🌙)",
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isOkToWake) MintCalm else TextDim
+                            )
+
+                            Spacer(modifier = Modifier.weight(0.5f))
+
+                            // Dedicated Tonie Bedtime Stories Card
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(OledDarkSurface)
+                                    .border(1.dp, OledBorder, RoundedCornerShape(16.dp))
+                                    .padding(18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "STORY ${tonieState.currentTrackIndex} OF ${tonieState.totalTracks}",
+                                        fontFamily = FontFamily.Monospace,
                                         fontSize = 12.sp,
+                                        color = AmberGlow,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "🔄 ALL-NIGHT LOOP",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = MintCalm,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Text(
+                                    text = tonieState.currentTrackTitle,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextWarmWhite,
+                                    maxLines = 2
+                                )
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                // Playback Progress Bar
+                                val posSec = tonieState.currentPositionSeconds
+                                val durSec = if (tonieState.durationSeconds > 0) tonieState.durationSeconds else 1
+                                val progress = (posSec.toFloat() / durSec.toFloat()).coerceIn(0f, 1f)
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = AmberGlow,
+                                    trackColor = OledBorder
+                                )
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "%02d:%02d".format(posSec / 60, posSec % 60),
+                                        fontSize = 11.sp,
                                         fontFamily = FontFamily.Monospace,
                                         color = TextDim
                                     )
+                                    Text(
+                                        text = "%02d:%02d".format(durSec / 60, durSec % 60),
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = TextDim
+                                    )
+                                }
 
-                                    Spacer(modifier = Modifier.weight(0.4f))
+                                Spacer(modifier = Modifier.height(16.dp))
 
-                                    // Soundscape Selector Chips
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceAround
+                                // Large Touch-Friendly Playback Controls
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = { TonieStoryEngine.previous(context) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = OledPitchBlack),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(48.dp)
                                     ) {
-                                        CircadianSoundscape.values().forEach { soundscape ->
-                                            val isSelected = selectedSoundscape == soundscape
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(if (isSelected) AmberGlow.copy(alpha = 0.2f) else OledDarkSurface)
-                                                    .border(1.dp, if (isSelected) AmberGlow else OledBorder, RoundedCornerShape(8.dp))
-                                                    .clickable {
-                                                        selectedSoundscape = soundscape
-                                                        if (isAudioPlaying) {
-                                                            CircadianSoundEngine.startSoundscape(
-                                                                soundscape = soundscape,
-                                                                timerMinutes = selectedTimerMinutes,
-                                                                onTick = { remainingSeconds = it },
-                                                                onFinished = { isAudioPlaying = false }
-                                                            )
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${soundscape.icon} ${soundscape.name.take(5)}",
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                    color = if (isSelected) AmberGlow else TextDim
-                                                )
-                                            }
-                                        }
+                                        Text("⏮️ PREV", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = TextWarmWhite)
                                     }
 
-                                    Spacer(modifier = Modifier.height(12.dp))
-
-                                    // Sleep Timer Duration Chips
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Button(
+                                        onClick = { TonieStoryEngine.togglePlayPause(context) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = AmberGlow),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(50.dp)
                                     ) {
                                         Text(
-                                            text = "AUTO-OFF:",
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 9.sp,
-                                            color = TextDim,
-                                            modifier = Modifier.padding(end = 8.dp)
-                                        )
-                                        listOf(15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m", null to "∞").forEach { (minutes, label) ->
-                                            val isSelected = selectedTimerMinutes == minutes
-                                            Box(
-                                                modifier = Modifier
-                                                    .padding(horizontal = 4.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(if (isSelected) CrimsonWarm.copy(alpha = 0.25f) else OledDarkSurface)
-                                                    .border(1.dp, if (isSelected) CrimsonWarm else OledBorder, RoundedCornerShape(6.dp))
-                                                    .clickable {
-                                                        selectedTimerMinutes = minutes
-                                                        if (isAudioPlaying) {
-                                                            CircadianSoundEngine.startSoundscape(
-                                                                soundscape = selectedSoundscape,
-                                                                timerMinutes = minutes,
-                                                                onTick = { remainingSeconds = it },
-                                                                onFinished = { isAudioPlaying = false }
-                                                            )
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                    color = if (isSelected) CrimsonWarm else TextMutedWarm
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.weight(0.4f))
-
-                                    // Live Timer Status Pill if Playing
-                                    if (isAudioPlaying) {
-                                        val timerText = if (remainingSeconds > 0) {
-                                            val mins = remainingSeconds / 60
-                                            val secs = remainingSeconds % 60
-                                            val fadeNotice = if (remainingSeconds <= 30) " • 🔉 Fading out..." else ""
-                                            "⏳ Auto-off in %02d:%02d%s".format(mins, secs, fadeNotice)
-                                        } else {
-                                            "⏳ Continuous Playback (Infinite)"
-                                        }
-                                        Text(
-                                            text = timerText,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 12.sp,
+                                            text = if (tonieState.isPlaying) "⏸️ PAUSE" else "▶️ PLAY STORIES",
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (remainingSeconds in 1..30) CrimsonWarm else AmberGlow,
-                                            modifier = Modifier.padding(bottom = 10.dp)
+                                            fontFamily = FontFamily.Monospace,
+                                            color = OledPitchBlack
                                         )
                                     }
 
-                                    // Massive 5:00 AM Bridge Trigger Button
                                     Button(
-                                        onClick = {
-                                            if (isAudioPlaying) {
-                                                CircadianSoundEngine.stop()
-                                                isAudioPlaying = false
-                                                remainingSeconds = 0
-                                            } else {
-                                                CircadianSoundEngine.startSoundscape(
-                                                    soundscape = selectedSoundscape,
-                                                    timerMinutes = selectedTimerMinutes,
-                                                    onTick = { remainingSeconds = it },
-                                                    onFinished = { isAudioPlaying = false }
-                                                )
-                                                isAudioPlaying = true
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(84.dp),
-                                        shape = RoundedCornerShape(16.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (isAudioPlaying) CrimsonWarm else OledDarkSurface,
-                                            contentColor = if (isAudioPlaying) OledPitchBlack else AmberGlow
-                                        ),
-                                        border = androidx.compose.foundation.BorderStroke(2.dp, if (isAudioPlaying) CrimsonWarm else AmberGlow)
+                                        onClick = { TonieStoryEngine.next(context) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = OledPitchBlack),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(48.dp)
                                     ) {
-                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            Text(
-                                                text = if (isAudioPlaying) "⏹️ STOP SLEEP AUDIO" else "📻 5:00 AM BRIDGE AUDIO",
-                                                fontSize = 17.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontFamily = FontFamily.Monospace
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = if (isAudioPlaying) "Playing ${selectedSoundscape.title} (Auto-stop active)" else "Tap if awake before 6:30 AM (Gentle sleep resonance)",
-                                                fontSize = 11.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = if (isAudioPlaying) OledPitchBlack else TextMutedWarm
-                                            )
-                                        }
+                                        Text("NEXT ⏭️", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = TextWarmWhite)
                                     }
-
-                                    Spacer(modifier = Modifier.height(16.dp))
                                 }
                             }
 
-                            BedtimeTab.ROUTINE_CHECKLIST -> {
-                                var step1 by remember { mutableStateOf(true) }
-                                var step2 by remember { mutableStateOf(true) }
-                                var step3 by remember { mutableStateOf(false) }
-                                var step4 by remember { mutableStateOf(false) }
+                            Spacer(modifier = Modifier.weight(0.5f))
 
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(16.dp)
-                                ) {
+                            // Enter OLED Sleep Screen Button
+                            Button(
+                                onClick = { isSleepScreenActive = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(60.dp),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = OledDarkSurface),
+                                border = androidx.compose.foundation.BorderStroke(1.5.dp, AmberGlow.copy(alpha = 0.6f))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Image(
+                                        painter = painterResource(R.drawable.ic_sleep_moon),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = "🌙 THEO'S 6:45 PM WIND-DOWN PROTOCOL",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
+                                        text = "ENTER OLED SLEEP SCREEN (1% DIM • LOCK)",
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
                                         color = AmberGlow
                                     )
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "Target sleep onset: 7:15 PM – 7:30 PM. Calms cortisol.",
-                                        fontSize = 12.sp,
-                                        color = TextMutedWarm
-                                    )
-
-                                    Spacer(modifier = Modifier.height(16.dp))
-
-                                    RoutineCheckboxItem("1. Pajamas & Teeth Brushed (6:45 PM)", step1) { step1 = !step1 }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    RoutineCheckboxItem("2. Dim Bedroom Lights to Amber / Red (6:55 PM)", step2) { step2 = !step2 }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    RoutineCheckboxItem("3. Two Calm Bedtime Stories (7:05 PM)", step3) { step3 = !step3 }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    RoutineCheckboxItem("4. Toniebox White Noise On & Lights Out (7:15 PM)", step4) { step4 = !step4 }
-
-                                    Spacer(modifier = Modifier.height(24.dp))
-
-                                    Card(
-                                        modifier = Modifier.fillMaxWidth().border(1.dp, OledBorder, RoundedCornerShape(8.dp)),
-                                        colors = CardDefaults.cardColors(containerColor = OledDarkSurface)
-                                    ) {
-                                        Column(modifier = Modifier.padding(14.dp)) {
-                                            Text("🧠 SLEEP NEUROLOGY RULE:", fontSize = 10.sp, color = AmberGlow, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                "Theo's cortisol spikes when awake too long past 7:30 PM, causing early 4:30 AM awakenings. Consistency within a 15-minute window protects deep REM cycles.",
-                                                fontSize = 12.sp,
-                                                color = TextWarmWhite,
-                                                lineHeight = 17.sp
-                                            )
-                                        }
-                                    }
                                 }
                             }
 
-                            BedtimeTab.ASK_AGY -> {
-                                var bedtimePrompt by remember { mutableStateOf("") }
-                                var agyResponse by remember { mutableStateOf<String?>(null) }
-                                var isSubmitting by remember { mutableStateOf(false) }
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(16.dp)
-                                ) {
-                                    Text(
-                                        text = "🧠 ASK ANTIGRAVITY // BEDTIME INTEL",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AmberGlow
-                                    )
-                                    Spacer(modifier = Modifier.height(14.dp))
-
-                                    OutlinedTextField(
-                                        value = bedtimePrompt,
-                                        onValueChange = { bedtimePrompt = it },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        placeholder = { Text("Generate a gentle bedtime story, check wake trends...", color = TextDim, fontSize = 12.sp) },
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = AmberGlow,
-                                            unfocusedBorderColor = OledBorder,
-                                            focusedTextColor = TextWarmWhite,
-                                            unfocusedTextColor = TextWarmWhite
-                                        ),
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    Button(
-                                        onClick = {
-                                            if (bedtimePrompt.isNotBlank()) {
-                                                isSubmitting = true
-                                                scope.launch {
-                                                    agyResponse = AntigravityBridgeClient.querySleepAssistant(bedtimePrompt)
-                                                    isSubmitting = false
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = AmberGlow, contentColor = OledPitchBlack),
-                                        shape = RoundedCornerShape(8.dp),
-                                        enabled = !isSubmitting
-                                    ) {
-                                        if (isSubmitting) {
-                                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = OledPitchBlack)
-                                        } else {
-                                            Text("ASK AGY", fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                                        }
-                                    }
-
-                                    if (agyResponse != null) {
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        Card(
-                                            modifier = Modifier.fillMaxWidth().border(1.dp, AmberGlow, RoundedCornerShape(8.dp)),
-                                            colors = CardDefaults.cardColors(containerColor = OledDarkSurface)
-                                        ) {
-                                            Column(modifier = Modifier.padding(14.dp)) {
-                                                Text("ANTIGRAVITY SLEEP RESPONSE:", fontSize = 10.sp, color = AmberGlow, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
-                                                Spacer(modifier = Modifier.height(6.dp))
-                                                Text(agyResponse!!, fontSize = 13.sp, color = TextWarmWhite, lineHeight = 18.sp)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            Spacer(modifier = Modifier.height(12.dp))
                         }
                     }
                 }
             }
         }
     }
-}
 
-@Composable
-fun RoutineCheckboxItem(title: String, isChecked: Boolean, onToggle: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(OledDarkSurface)
-            .border(1.dp, if (isChecked) AmberGlow else OledBorder, RoundedCornerShape(8.dp))
-            .clickable { onToggle() }
-            .padding(14.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (isChecked) TextWarmWhite else TextDim
-            )
-            Checkbox(
-                checked = isChecked,
-                onCheckedChange = { onToggle() },
-                colors = CheckboxDefaults.colors(checkedColor = AmberGlow, checkmarkColor = OledPitchBlack)
-            )
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        checkAutoLaunchIntent(intent)
+    }
+
+    private fun checkAutoLaunchIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTO_LAUNCH_SLEEP, false) == true) {
+            autoLaunchSleepTrigger.value = true
         }
+    }
+
+    private fun setUltraDimBrightness(enableDim: Boolean) {
+        val lp = window.attributes
+        lp.screenBrightness = if (enableDim) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Reset brightness to system default when navigating away
+        setUltraDimBrightness(false)
+    }
+
+    companion object {
+        const val EXTRA_AUTO_LAUNCH_SLEEP = "com.example.bedtimebridge.EXTRA_AUTO_LAUNCH_SLEEP"
     }
 }

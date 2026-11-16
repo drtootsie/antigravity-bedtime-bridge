@@ -1,30 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:pathData="M31,63.928c0,0 6.4,-11 12.1,-13.1c7.2,-2.6 26,-1.4 26,-1.4l38.1,38.1L107,108.928l-32,-1L31,63.928z">
+
+    <!-- Ambient Moon Soft Halo Glow -->
+    <path
+        android:pathData="M52,54m-26,0a26,26 0 1,0 52,0a26,26 0 1,0 -52,0">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endX="85.84757"
-                android:endY="92.4963"
-                android:startX="42.9492"
-                android:startY="49.59793"
-                android:type="linear">
-                <item
-                    android:color="#44000000"
-                    android:offset="0.0" />
-                <item
-                    android:color="#00000000"
-                    android:offset="1.0" />
+                android:centerX="52"
+                android:centerY="54"
+                android:gradientRadius="30"
+                android:type="radial">
+                <item android:offset="0.0" android:color="#22FFAA00" />
+                <item android:offset="0.8" android:color="#08FF9500" />
+                <item android:offset="1.0" android:color="#00000000" />
             </gradient>
         </aapt:attr>
     </path>
+
+    <!-- Golden Sleeping Crescent Moon -->
     <path
-        android:fillColor="#FFFFFF"
-        android:fillType="nonZero"
-        android:pathData="M65.3,45.828l3.8,-6.6c0.2,-0.4 0.1,-0.9 -0.3,-1.1c-0.4,-0.2 -0.9,-0.1 -1.1,0.3l-3.9,6.7c-6.3,-2.8 -13.4,-2.8 -19.7,0l-3.9,-6.7c-0.2,-0.4 -0.7,-0.5 -1.1,-0.3C38.8,38.328 38.7,38.828 38.9,39.228l3.8,6.6C36.2,49.428 31.7,56.028 31,63.928h46C76.3,56.028 71.8,49.428 65.3,45.828zM43.4,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2c-0.3,-0.7 -0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C45.3,56.528 44.5,57.328 43.4,57.328L43.4,57.328zM64.6,57.328c-0.8,0 -1.5,-0.5 -1.8,-1.2s-0.1,-1.5 0.4,-2.1c0.5,-0.5 1.4,-0.7 2.1,-0.4c0.7,0.3 1.2,1 1.2,1.8C66.5,56.528 65.6,57.328 64.6,57.328L64.6,57.328z"
-        android:strokeWidth="1"
-        android:strokeColor="#00000000" />
+        android:pathData="M60,32 C45.5,32 34,43.5 34,58 C34,72.5 45.5,84 60,84 C66.8,84 73,81.4 77.7,77.1 C63.5,75.2 52.4,63.1 52.4,48.5 C52.4,41.7 55.3,35.5 60,32 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="34"
+                android:startY="32"
+                android:endX="78"
+                android:endY="84"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFE885" />
+                <item android:offset="0.5" android:color="#FFAA00" />
+                <item android:offset="1.0" android:color="#E67E00" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sleeping Eye (Curved closed eyelid with soft lashes) -->
+    <path
+        android:pathData="M43,58 C45,61 48,61 50,58"
+        android:strokeColor="#7A3D00"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M44.5,60.2 L43.5,62.2"
+        android:strokeColor="#7A3D00"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M48.5,60.2 L49.5,62.2"
+        android:strokeColor="#7A3D00"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Cute Nightcap draped over top tip of moon -->
+    <!-- Cap Body (Cozy Periwinkle Blue with gradient) -->
+    <path
+        android:pathData="M60,32 C58,26 50,22 42,25 C34,28 32,36 32,40 C35,37 40,35 46,35 C52,35 57,33 60,32 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="32"
+                android:startY="22"
+                android:endX="60"
+                android:endY="40"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#5B86E5" />
+                <item android:offset="1.0" android:color="#36D1DC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Nightcap Fluffy Pompom on tip -->
+    <path
+        android:pathData="M30,42 C28,42 26.5,40.5 26.5,38.5 C26.5,36.5 28,35 30,35 C32,35 33.5,36.5 33.5,38.5 C33.5,40.5 32,42 30,42 Z"
+        android:fillColor="#FFFFFF" />
+
+    <!-- Rosy Cheek (Soft warm peach blush) -->
+    <path
+        android:pathData="M43,64 C41.5,64 40.5,63 40.5,61.8 C40.5,60.6 41.5,59.6 43,59.6 C44.5,59.6 45.5,60.6 45.5,61.8 C45.5,63 44.5,64 43,64 Z"
+        android:fillColor="#44FF7043" />
+
+    <!-- Magic 4-Point Golden Sparkle Star 1 (Top Right) -->
+    <path
+        android:pathData="M76,36 C76,38 78,39 80,39 C78,39 76,40 76,42 C76,40 74,39 72,39 C74,39 76,38 76,36 Z"
+        android:fillColor="#FFEB3B" />
+
+    <!-- Sparkle Star 2 (Small bottom left) -->
+    <path
+        android:pathData="M33,72 C33,73.5 34.5,74.5 36,74.5 C34.5,74.5 33,75.5 33,77 C33,75.5 31.5,74.5 30,74.5 C31.5,74.5 33,73.5 33,72 Z"
+        android:fillColor="#FFE082" />
+
+    <!-- Little Floating Sleep Z's -->
+    <path
+        android:pathData="M70,52 L76,52 L70,59 L76,59"
+        android:strokeColor="#FFD54F"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M77,44 L81,44 L77,49 L81,49"
+        android:strokeColor="#FFE082"
+        android:strokeWidth="1.3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+
 </vector>
