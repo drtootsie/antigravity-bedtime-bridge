@@ -136,7 +136,6 @@ class MainActivity : ComponentActivity() {
                     currentTime = SimpleDateFormat("h:mm", Locale.getDefault()).format(now)
                     currentAmPm = SimpleDateFormat("a", Locale.getDefault()).format(now)
                     currentHour24 = cal.get(Calendar.HOUR_OF_DAY)
-                    TonieStoryEngine.enforceBedtimeVolume(context)
                     delay(3000L)
                 }
             }
@@ -299,7 +298,7 @@ class MainActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "🔊 BEDTIME VOLUME: 72% ROOM PROJECTION (STEP 18/25)",
+                                    text = "🔊 BEDTIME VOLUME: 100% ROOM PROJECTION (STEP 25/25)",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
                                     color = AmberGlow.copy(alpha = 0.85f),
