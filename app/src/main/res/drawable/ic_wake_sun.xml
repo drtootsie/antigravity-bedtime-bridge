@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+
+    <!-- Ambient Sun Halo Glow -->
+    <path
+        android:pathData="M60,60m-42,0a42,42 0 1,0 84,0a42,42 0 1,0 -84,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="60"
+                android:centerY="60"
+                android:gradientRadius="48"
+                android:type="radial">
+                <item android:offset="0.0" android:color="#3330D158" />
+                <item android:offset="0.6" android:color="#15FFD60A" />
+                <item android:offset="1.0" android:color="#00000000" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Warm Golden Sun Center -->
+    <path
+        android:pathData="M60,60m-26,0a26,26 0 1,0 52,0a26,26 0 1,0 -52,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="40"
+                android:startY="36"
+                android:endX="80"
+                android:endY="84"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFF176" />
+                <item android:offset="0.6" android:color="#FFD54F" />
+                <item android:offset="1.0" android:color="#FFA000" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Radiating Sun Rays -->
+    <path android:pathData="M60,18 L60,26" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M60,94 L60,102" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M18,60 L26,60" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M94,60 L102,60" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M30,30 L36,36" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M84,84 L90,90" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M30,90 L36,84" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M84,36 L90,30" android:strokeColor="#FFD54F" android:strokeWidth="3.5" android:strokeLineCap="round" />
+
+    <!-- Cheerful Eyes -->
+    <path android:pathData="M48,54 A3,3 0 1,0 48,54.01" android:fillColor="#5D4037" />
+    <path android:pathData="M72,54 A3,3 0 1,0 72,54.01" android:fillColor="#5D4037" />
+
+    <!-- Cute Smiling Mouth -->
+    <path
+        android:pathData="M52,62 C55,67 65,67 68,62"
+        android:strokeColor="#5D4037"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- Warm Rosy Cheeks -->
+    <path android:pathData="M43,62 A3.5,2.5 0 1,0 43,62.01" android:fillColor="#44FF7043" />
+    <path android:pathData="M77,62 A3.5,2.5 0 1,0 77,62.01" android:fillColor="#44FF7043" />
+
+</vector>
