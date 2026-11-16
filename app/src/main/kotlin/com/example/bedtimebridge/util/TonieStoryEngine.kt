@@ -46,7 +46,7 @@ object TonieStoryEngine {
     private var playlist: List<TonieTrack> = emptyList()
     private var currentIndex = 0
     private var isLoopingAllNight = true
-    private var volume = 0.80f
+    private var volume = 1.0f
 
     private val storiesDir = File("/sdcard/Music/Tonie_Bedtime_Stories")
 
@@ -72,21 +72,17 @@ object TonieStoryEngine {
     }
 
     /**
-     * Clamps the hardware media volume to ~72% (Step 18/25) ceiling to project clearly
-     * across the bedroom over the Hatch Rest brown noise and fan, while still preventing 100% distortion.
+     * Ensures media volume is initialized to 100% (maxVol, Step 25/25 on Pixel 7a) for clear,
+     * unconstrained room projection across Theo's bedroom, without artificial cutoffs or downward clamps.
      */
     fun enforceBedtimeVolume(context: Context) {
         try {
             val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            // 72% of max = Step 18 out of 25 on Pixel 7a
-            val safeCeiling = (maxVol * 0.72f).toInt().coerceIn(16, 18)
             val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (currentVol > safeCeiling) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, safeCeiling, 0)
-            } else if (currentVol < safeCeiling) {
-                // Raise to safe ceiling so across-the-room storytelling is clearly audible
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, safeCeiling, 0)
+            // Initialize/raise to 100% (maxVol) so across-the-room storytelling is heard loudly and clearly
+            if (currentVol < maxVol) {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, 0)
             }
         } catch (_: Exception) {}
     }
@@ -192,7 +188,6 @@ object TonieStoryEngine {
                     currentPositionSeconds = pos / 1000,
                     durationSeconds = dur / 1000
                 )
-                enforceBedtimeVolume(context)
                 delay(1000L)
             }
         }
