@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.bedtimebridge.util.SleepSensorManager
 import com.example.bedtimebridge.util.TonieStoryEngine
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -71,6 +72,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val context = LocalContext.current
             val tonieState by TonieStoryEngine.playbackState.collectAsState()
+            val sensorData by SleepSensorManager.sensorData.collectAsState()
             var isSleepScreenActive by remember { mutableStateOf(autoLaunchSleepTrigger.value) }
 
             // Toddler Touch-Lock State (Requires 3-second continuous hold to exit sleep screen)
@@ -147,6 +149,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 TonieStoryEngine.loadPlaylist()
                 TonieStoryEngine.enforceBedtimeVolume(context)
+                SleepSensorManager.start(context)
 
                 // Auto-start Tonie stories loop if not already playing
                 if (!tonieState.isPlaying) {
@@ -319,7 +322,7 @@ class MainActivity : ComponentActivity() {
 
                             Spacer(modifier = Modifier.height(6.dp))
 
-                            // Volume Ceiling Pill
+                            // Volume Status Pill
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
@@ -329,10 +332,30 @@ class MainActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "🔊 BEDTIME VOLUME: 100% ROOM PROJECTION (STEP 25/25)",
+                                    text = "🔊 Bedtime Stories Playing",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = AmberGlow.copy(alpha = 0.85f),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Ambient Sleep Sensing Pill (Acoustic + Ambient Light Telemetry)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(OledDarkSurface.copy(alpha = 0.6f))
+                                    .border(1.dp, OledBorder, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "🎙️ ${sensorData.currentDb.toInt()} dB • 💡 ${"%.1f".format(sensorData.currentLux)} lx • ${sensorData.lastEventDescription}",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
-                                    color = AmberGlow.copy(alpha = 0.85f),
+                                    color = if (sensorData.isAcousticSpike || sensorData.isLightIntrusion) AmberGlow else TextMutedWarm,
                                     fontWeight = FontWeight.Medium
                                 )
                             }
@@ -556,6 +579,11 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         // Reset brightness to system default when navigating away
         setUltraDimBrightness(false)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        SleepSensorManager.stop()
     }
 
     companion object {

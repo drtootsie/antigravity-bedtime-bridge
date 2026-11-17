@@ -53,7 +53,9 @@ object TonieStoryEngine {
     fun loadPlaylist(): List<TonieTrack> {
         val tracks = mutableListOf<TonieTrack>()
         if (storiesDir.exists() && storiesDir.isDirectory) {
-            val files = storiesDir.listFiles { f -> f.extension.equals("mp3", ignoreCase = true) }
+            val files = storiesDir.listFiles { f -> 
+                f.extension.equals("mp3", ignoreCase = true) && !f.name.contains("Noise", ignoreCase = true)
+            }
             files?.sortedBy { it.name }?.forEach { f ->
                 val cleanName = f.nameWithoutExtension
                     .replace(Regex("^\\d+\\s*-\\s*"), "") // strip "01 - "
