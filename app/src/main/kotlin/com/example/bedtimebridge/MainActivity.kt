@@ -20,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -121,6 +123,27 @@ class MainActivity : ComponentActivity() {
                 mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
             }
 
+            // 9-Second Parasympathetic "Calm Breath" Animation for Sleep Moon
+            val infiniteTransition = rememberInfiniteTransition(label = "SleepMoonBreathe")
+            val moonBreatheScale by infiniteTransition.animateFloat(
+                initialValue = 0.93f,
+                targetValue = 1.07f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 4500, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "MoonScale"
+            )
+            val moonBreatheAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.70f,
+                targetValue = 0.98f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 4500, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "MoonAlpha"
+            )
+
             LaunchedEffect(Unit) {
                 TonieStoryEngine.loadPlaylist()
                 TonieStoryEngine.enforceBedtimeVolume(context)
@@ -179,7 +202,15 @@ class MainActivity : ComponentActivity() {
                                 Image(
                                     painter = painterResource(if (isOkToWake) R.drawable.ic_wake_sun else R.drawable.ic_sleep_moon),
                                     contentDescription = "Sleep Icon",
-                                    modifier = Modifier.size(110.dp)
+                                    modifier = Modifier
+                                        .size(110.dp)
+                                        .graphicsLayer {
+                                            if (!isOkToWake) {
+                                                scaleX = moonBreatheScale
+                                                scaleY = moonBreatheScale
+                                                alpha = moonBreatheAlpha
+                                            }
+                                        }
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Row(verticalAlignment = Alignment.Bottom) {
