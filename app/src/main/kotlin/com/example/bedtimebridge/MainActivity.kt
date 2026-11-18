@@ -248,7 +248,7 @@ class MainActivity : ComponentActivity() {
                                     painter = painterResource(if (isOkToWake) R.drawable.ic_wake_sun else R.drawable.ic_sleep_moon),
                                     contentDescription = "Sleep Icon",
                                     modifier = Modifier
-                                        .size(110.dp)
+                                        .size(200.dp)
                                         .graphicsLayer {
                                             if (!isOkToWake) {
                                                 scaleX = moonBreatheScale
