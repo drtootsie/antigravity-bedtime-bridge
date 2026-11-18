@@ -1,8 +1,15 @@
 package com.example.bedtimebridge
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -51,12 +58,32 @@ val TextWarmWhite = Color(0xFFF2F2F7)
 class MainActivity : ComponentActivity() {
 
     private val autoLaunchSleepTrigger = mutableStateOf(false)
+    private val isDeviceCharging = mutableStateOf(false)
+
+    private val powerConnectionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            checkChargingState()
+        }
+    }
+
+    private fun checkChargingState() {
+        val batteryStatus: Intent? = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = batteryStatus?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val plugged = batteryStatus?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1) ?: -1
+        val isPlugged = plugged == BatteryManager.BATTERY_PLUGGED_AC ||
+                plugged == BatteryManager.BATTERY_PLUGGED_USB ||
+                plugged == BatteryManager.BATTERY_PLUGGED_WIRELESS
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL ||
+                isPlugged
+        isDeviceCharging.value = charging
+        Log.i(TAG, "checkChargingState: status=$status, plugged=$plugged, isPlugged=$isPlugged, charging=$charging")
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Ensure app can wake screen, show over lockscreen, and KEEP screen on all night on Qi stand
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Allow app to show over lockscreen and turn screen on
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -68,7 +95,17 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        // Register power receiver to monitor charging status
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        registerReceiver(powerConnectionReceiver, filter)
+        checkChargingState()
+
         checkAutoLaunchIntent(intent)
+        requestRequiredPermissions()
 
         setContent {
             val context = LocalContext.current
@@ -76,13 +113,31 @@ class MainActivity : ComponentActivity() {
             val sensorData by SleepSensorManager.sensorData.collectAsState()
             var isSleepScreenActive by remember { mutableStateOf(autoLaunchSleepTrigger.value) }
 
+            // Live Time updates & OK-To-Wake state
+            var currentTime by remember {
+                mutableStateOf(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()))
+            }
+            var currentAmPm by remember {
+                mutableStateOf(SimpleDateFormat("a", Locale.getDefault()).format(Date()))
+            }
+            var currentHour24 by remember {
+                mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+            }
+            // 7:00 AM OK-To-Wake condition (7:00 AM - 6:59 PM = Daytime Wake, 7:00 PM - 6:59 AM = Night Sleep)
+            val isOkToWake = currentHour24 in 7..18
+
+            // Charging and Bedtime Screen Policy:
+            // Screen stays awake ONLY when docked on charger AND bedtime music is playing AND in sleep mode
+            val isCharging by isDeviceCharging
+            val shouldKeepScreenOn = isCharging && tonieState.isPlaying && (isSleepScreenActive || !isOkToWake)
+
             // Toddler Touch-Lock State (Requires 3-second continuous hold to exit sleep screen)
             var isHoldTouching by remember { mutableStateOf(false) }
             var holdProgress by remember { mutableFloatStateOf(0f) }
 
-            // Hardware 1% Ultra-Dim Brightness Override
-            LaunchedEffect(isSleepScreenActive) {
-                setUltraDimBrightness(isSleepScreenActive)
+            // Dynamic Power & Screen policy: keep awake only when docked + playing at night
+            LaunchedEffect(shouldKeepScreenOn, isSleepScreenActive, isOkToWake) {
+                applyPowerAndScreenPolicy(shouldKeepScreenOn, isSleepScreenActive, isOkToWake)
             }
 
             // Sync with auto-launch trigger if docked while running
@@ -113,17 +168,6 @@ class MainActivity : ComponentActivity() {
                 } else {
                     holdProgress = 0f
                 }
-            }
-
-            // Live Time updates & Periodic Volume Ceiling Enforcement
-            var currentTime by remember {
-                mutableStateOf(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()))
-            }
-            var currentAmPm by remember {
-                mutableStateOf(SimpleDateFormat("a", Locale.getDefault()).format(Date()))
-            }
-            var currentHour24 by remember {
-                mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
             }
 
             // 9-Second Parasympathetic "Calm Breath" Animation for Sleep Moon
@@ -166,9 +210,6 @@ class MainActivity : ComponentActivity() {
                     delay(3000L)
                 }
             }
-
-            // 7:00 AM OK-To-Wake condition (7:00 AM - 6:59 PM = Daytime Wake, 7:00 PM - 6:59 AM = Night Sleep)
-            val isOkToWake = currentHour24 in 7..18
 
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -564,35 +605,97 @@ class MainActivity : ComponentActivity() {
         checkAutoLaunchIntent(intent)
     }
 
+    private var cpuWakeLock: PowerManager.WakeLock? = null
+
     private fun checkAutoLaunchIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_AUTO_LAUNCH_SLEEP, false) == true) {
             autoLaunchSleepTrigger.value = true
         }
     }
 
-    private fun setUltraDimBrightness(enableDim: Boolean) {
+    private fun setUltraDimBrightness(enableDim: Boolean, isWake: Boolean = false) {
         val lp = window.attributes
-        lp.screenBrightness = if (enableDim) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        lp.screenBrightness = when {
+            isWake -> 0.18f // Gentle morning wake illumination for 7:00 AM OK-To-Wake
+            enableDim -> 0.035f // 3.5% OLED keep-alive dim (prevents hardware panel sleep, pure black pixels stay zero-emission)
+            else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
         window.attributes = lp
+    }
+
+    private fun requestRequiredPermissions() {
+        val permissions = mutableListOf<String>()
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permissions.add(android.Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                permissions.add(android.Manifest.permission.BLUETOOTH_SCAN)
+            }
+            if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                permissions.add(android.Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+        if (permissions.isNotEmpty()) {
+            requestPermissions(permissions.toTypedArray(), 101)
+        }
+    }
+
+    private fun applyPowerAndScreenPolicy(shouldKeepScreenOn: Boolean, isSleepScreenActive: Boolean, isWake: Boolean) {
+        Log.i(TAG, "applyPowerAndScreenPolicy: shouldKeepScreenOn=$shouldKeepScreenOn, isSleepScreenActive=$isSleepScreenActive, isWake=$isWake")
+        if (shouldKeepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            acquireCpuLock()
+            setUltraDimBrightness(isSleepScreenActive, isWake)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            releaseCpuLock()
+            setUltraDimBrightness(false, false)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        checkChargingState()
+    }
+
+    private fun acquireCpuLock() {
+        try {
+            if (cpuWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                cpuWakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BedtimeBridge:KeepCpuAlive")
+            }
+            if (cpuWakeLock?.isHeld == false) {
+                cpuWakeLock?.acquire(14 * 60 * 60 * 1000L) // 14 hours overnight max
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseCpuLock() {
+        try {
+            if (cpuWakeLock?.isHeld == true) {
+                cpuWakeLock?.release()
+            }
+        } catch (_: Exception) {}
     }
 
     override fun onPause() {
         super.onPause()
         // Reset brightness to system default when navigating away
-        setUltraDimBrightness(false)
+        setUltraDimBrightness(false, false)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         SleepSensorManager.stop()
+        try {
+            unregisterReceiver(powerConnectionReceiver)
+        } catch (_: Exception) {}
+        releaseCpuLock()
     }
 
     companion object {
+        private const val TAG = "BedtimeBridge"
         const val EXTRA_AUTO_LAUNCH_SLEEP = "com.example.bedtimebridge.EXTRA_AUTO_LAUNCH_SLEEP"
     }
 }
