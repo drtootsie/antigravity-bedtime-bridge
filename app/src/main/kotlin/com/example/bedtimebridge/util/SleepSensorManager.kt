@@ -2,6 +2,12 @@ package com.example.bedtimebridge.util
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.Sensor
@@ -11,7 +17,9 @@ import android.hardware.SensorManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Environment
+import android.os.ParcelUuid
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +48,7 @@ data class SleepSensorData(
     val isLightIntrusion: Boolean = false,
     val isAcousticSpike: Boolean = false,
     val isMotionDetected: Boolean = false,
+    val lastParentDetected: String = "None in range",
     val lastEventDescription: String = "Sensing Active • All Quiet",
     val lastEventTime: String = "--:--"
 )
@@ -55,6 +64,16 @@ object SleepSensorManager : SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var lightSensor: Sensor? = null
     private var accelSensor: Sensor? = null
+
+    // Bluetooth Low Energy Parent Proximity Scanning (Oura Ring / RingConn)
+    private var bluetoothAdapter: BluetoothAdapter? = null
+    private var bleScanner: BluetoothLeScanner? = null
+    private var scanCallback: ScanCallback? = null
+    private var isBleScanning = false
+    private var lastHaleyBleLogTime: Long = 0L
+    private var lastPaulBleLogTime: Long = 0L
+    private val OURA_SERVICE_UUID = ParcelUuid.fromString("0000fee7-0000-1000-8000-00805f9b34fb")
+    private val OURA_CUSTOM_UUID = ParcelUuid.fromString("98ed0001-a541-11e4-b6a0-0002a5d5c51b")
 
     private var sensingJob: Job? = null
     private var isStarted = false
@@ -82,11 +101,19 @@ object SleepSensorManager : SensorEventListener {
             accelSensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         }
 
+        // Initialize BLE Proximity Scanner
+        startBleScanner(context)
+
         sensingJob = scope.launch {
             var cycleCount = 0
             while (isActive) {
                 cycleCount++
                 val isStoryPlaying = TonieStoryEngine.playbackState.value.isPlaying
+
+                // Retry BLE start if permission was granted after startup
+                if (!isBleScanning) {
+                    startBleScanner(context)
+                }
 
                 // Sample acoustic dB
                 val db = sampleAcousticDb(context)
@@ -124,7 +151,8 @@ object SleepSensorManager : SensorEventListener {
                     logSensorEvent("PeriodicTelemetry", mapOf(
                         "avg_db" to db,
                         "lux" to latestLux,
-                        "story_playing" to isStoryPlaying
+                        "story_playing" to isStoryPlaying,
+                        "ble_scanning" to isBleScanning
                     ))
                 }
 
@@ -139,6 +167,7 @@ object SleepSensorManager : SensorEventListener {
         sensingJob = null
         sensorManager?.unregisterListener(this)
         sensorManager = null
+        stopBleScanner()
     }
 
     @SuppressLint("MissingPermission")
@@ -252,6 +281,138 @@ object SleepSensorManager : SensorEventListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    @SuppressLint("MissingPermission")
+    private fun startBleScanner(context: Context) {
+        if (isBleScanning) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                    Log.d(TAG, "BLUETOOTH_SCAN permission not yet granted")
+                    return
+                }
+            }
+            val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            bluetoothAdapter = bm?.adapter
+            if (bluetoothAdapter == null || !bluetoothAdapter!!.isEnabled) {
+                Log.d(TAG, "Bluetooth adapter unavailable or disabled")
+                return
+            }
+
+            bleScanner = bluetoothAdapter?.bluetoothLeScanner
+            if (bleScanner == null) {
+                Log.d(TAG, "BluetoothLeScanner is null")
+                return
+            }
+
+            val settings = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+                .setReportDelay(0)
+                .build()
+
+            scanCallback = object : ScanCallback() {
+                override fun onScanResult(callbackType: Int, result: ScanResult?) {
+                    result?.let { handleScanResult(it) }
+                }
+
+                override fun onBatchScanResults(results: MutableList<ScanResult>?) {
+                    results?.forEach { handleScanResult(it) }
+                }
+
+                override fun onScanFailed(errorCode: Int) {
+                    Log.w(TAG, "BLE scan failed with code: $errorCode")
+                    isBleScanning = false
+                }
+            }
+
+            bleScanner?.startScan(null, settings, scanCallback)
+            isBleScanning = true
+            Log.i(TAG, "BLE parent proximity scanner started (Oura / RingConn)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to start BLE scan: ${e.message}")
+            isBleScanning = false
+        }
+    }
+
+    private fun handleScanResult(result: ScanResult) {
+        val rssi = result.rssi
+        // Bedside proximity threshold: ignore background BLE signals weaker than -78 dBm
+        if (rssi < -78) return
+
+        val scanRecord = result.scanRecord
+        val rawName = scanRecord?.deviceName ?: runCatching { result.device.name }.getOrNull() ?: ""
+        val uuids = scanRecord?.serviceUuids ?: emptyList()
+
+        val isOura = rawName.contains("Oura", ignoreCase = true) ||
+                     uuids.any { it.uuid == OURA_SERVICE_UUID.uuid || it.uuid == OURA_CUSTOM_UUID.uuid || it.toString().contains("fee7", ignoreCase = true) || it.toString().contains("98ed0001", ignoreCase = true) }
+
+        val isRingConn = rawName.contains("RingConn", ignoreCase = true)
+        val isPaul = isRingConn ||
+                     rawName.contains("Pixel Watch", ignoreCase = true) ||
+                     rawName.contains("Paul", ignoreCase = true) ||
+                     rawName.contains("Forerunner", ignoreCase = true)
+
+        if (!isOura && !isPaul) return
+
+        val now = System.currentTimeMillis()
+        val isBedside = rssi >= -68
+        val proximity = if (isBedside) "BEDSIDE" else "IN_ROOM"
+        val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+
+        if (isOura) {
+            // Debounce Haley logs to max 1 every 25 seconds
+            if (now - lastHaleyBleLogTime > 25000L) {
+                lastHaleyBleLogTime = now
+                val desc = if (isBedside) "👩 Haley at Bedside ($rssi dBm)" else "👩 Haley in Room ($rssi dBm)"
+                _sensorData.value = _sensorData.value.copy(
+                    lastParentDetected = "Haley (Oura Ring)",
+                    lastEventDescription = desc,
+                    lastEventTime = timeStr
+                )
+                logSensorEvent("ParentBleProximity", mapOf(
+                    "parent" to "Haley",
+                    "wearable" to "Oura Ring",
+                    "device_name" to if (rawName.isNotEmpty()) rawName else "Oura_FEE7",
+                    "rssi" to rssi,
+                    "proximity" to proximity
+                ))
+            }
+        } else if (isPaul) {
+            // Debounce Paul logs to max 1 every 25 seconds
+            if (now - lastPaulBleLogTime > 25000L) {
+                lastPaulBleLogTime = now
+                val wearableName = if (isRingConn) "RingConn" else "Paul Wearable"
+                val desc = if (isBedside) "👨 Paul at Bedside ($rssi dBm)" else "👨 Paul in Room ($rssi dBm)"
+                _sensorData.value = _sensorData.value.copy(
+                    lastParentDetected = "Paul ($wearableName)",
+                    lastEventDescription = desc,
+                    lastEventTime = timeStr
+                )
+                logSensorEvent("ParentBleProximity", mapOf(
+                    "parent" to "Paul",
+                    "wearable" to wearableName,
+                    "device_name" to if (rawName.isNotEmpty()) rawName else "RingConn",
+                    "rssi" to rssi,
+                    "proximity" to proximity
+                ))
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopBleScanner() {
+        try {
+            if (isBleScanning && bleScanner != null && scanCallback != null) {
+                bleScanner?.stopScan(scanCallback)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error stopping BLE scan: ${e.message}")
+        } finally {
+            isBleScanning = false
+            scanCallback = null
+            bleScanner = null
+        }
+    }
 
     private fun logSensorEvent(eventType: String, details: Map<String, Any>) {
         try {
