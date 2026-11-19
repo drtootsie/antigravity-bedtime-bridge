@@ -16,6 +16,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -326,6 +327,53 @@ class MainActivity : ComponentActivity() {
                                         fontFamily = FontFamily.Monospace,
                                         color = TextDim.copy(alpha = 0.45f)
                                     )
+                                }
+
+                                Spacer(modifier = Modifier.height(20.dp))
+
+                                // Subtle 1-Tap Bedside Parent Override Drawer (Zero Blue Light)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF19140C))
+                                            .border(1.dp, Color(0xFF2E2211), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                SleepSensorManager.logParentManualOverride("Paul", "Bedside Settle")
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("👨‍👦 Dad Settle", fontSize = 10.sp, color = AmberGlow.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace)
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF19140C))
+                                            .border(1.dp, Color(0xFF2E2211), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                SleepSensorManager.logParentManualOverride("Haley", "Bedside Settle")
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("👩‍👦 Mom Settle", fontSize = 10.sp, color = AmberGlow.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace)
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF0F1B1E))
+                                            .border(1.dp, Color(0xFF162B30), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                SleepSensorManager.logParentManualOverride("Parent", "Potty / Water")
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("💧 Potty/Sip", fontSize = 10.sp, color = MintCalm.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace)
+                                    }
                                 }
                             }
                         }
