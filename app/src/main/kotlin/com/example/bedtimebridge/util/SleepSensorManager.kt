@@ -111,8 +111,10 @@ object SleepSensorManager : SensorEventListener {
                 cycleCount++
                 val isStoryPlaying = TonieStoryEngine.playbackState.value.isPlaying
 
-                // Retry BLE start if permission was granted after startup
-                if (!isBleScanning) {
+                // Retry BLE start or cycle every 10 minutes (60 cycles of 10s) to evade Android 30-min scan downgrade
+                if (cycleCount % 60 == 0) {
+                    restartBleScanner(context)
+                } else if (!isBleScanning) {
                     startBleScanner(context)
                 }
 
@@ -308,15 +310,20 @@ object SleepSensorManager : SensorEventListener {
 
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+                .setNumOfMatches(ScanSettings.MATCH_NUM_ONE_ADVERTISEMENT)
+                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .setReportDelay(0)
                 .build()
 
             val filters = listOf(
-                ScanFilter.Builder().setServiceUuid(OURA_SERVICE_UUID).build(),
-                ScanFilter.Builder().setServiceUuid(OURA_CUSTOM_UUID).build(),
-                ScanFilter.Builder().setDeviceName("Oura Ring 5").build(),
+                // Haley's Oura Ring Gen 3 (Oura Health Oy Company ID 0x02b2)
+                ScanFilter.Builder().setManufacturerData(0x02b2, byteArrayOf()).build(),
+                // Paul's RingConn Gen 2 Air (Static MAC F8:79:99:C0:48:28)
+                ScanFilter.Builder().setDeviceAddress("F8:79:99:C0:48:28").build(),
+                // Fallbacks by device name
                 ScanFilter.Builder().setDeviceName("RingConn Gen2 Air-4828").build(),
-                ScanFilter.Builder().build() // Wildcard fallback ensures no nearby parent advert is dropped
+                ScanFilter.Builder().setDeviceName("Oura Ring 5").build()
             )
 
             scanCallback = object : ScanCallback() {
@@ -336,7 +343,7 @@ object SleepSensorManager : SensorEventListener {
 
             bleScanner?.startScan(filters, settings, scanCallback)
             isBleScanning = true
-            Log.i(TAG, "BLE parent proximity scanner started with hardware offload (Oura / RingConn)")
+            Log.i(TAG, "BLE parent proximity scanner started with hardware offload (Oura 0x02b2 / RingConn MAC F8:79:99:C0:48:28)")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start BLE scan: ${e.message}")
             isBleScanning = false
@@ -345,18 +352,23 @@ object SleepSensorManager : SensorEventListener {
 
     private fun handleScanResult(result: ScanResult) {
         val rssi = result.rssi
-        // Bedside proximity threshold: ignore background BLE signals weaker than -82 dBm (widened from -78 dBm)
-        if (rssi < -82) return
+        // Bedside proximity threshold: ignore background BLE signals weaker than -88 dBm (widened from -82 dBm to catch walk-bys)
+        if (rssi < -88) return
 
         val scanRecord = result.scanRecord
-        val rawName = scanRecord?.deviceName ?: runCatching { result.device.name }.getOrNull() ?: ""
+        val device = result.device
+        val address = device?.address ?: ""
+        val rawName = scanRecord?.deviceName ?: runCatching { device?.name }.getOrNull() ?: ""
         val uuids = scanRecord?.serviceUuids ?: emptyList()
 
-        val isOura = rawName.contains("Oura", ignoreCase = true) ||
-                     uuids.any { it.uuid == OURA_SERVICE_UUID.uuid || it.uuid == OURA_CUSTOM_UUID.uuid || it.toString().contains("fee7", ignoreCase = true) || it.toString().contains("98ed0001", ignoreCase = true) }
+        val hasOuraMfg = scanRecord?.getManufacturerSpecificData(0x02b2) != null
+        val hasOuraUuid = uuids.any { it.uuid == OURA_CUSTOM_UUID.uuid || it.toString().contains("98ed0001", ignoreCase = true) }
+        val isOura = hasOuraMfg || hasOuraUuid || rawName.contains("Oura", ignoreCase = true)
         val isHaley = isOura || rawName.contains("Haley", ignoreCase = true)
 
-        val isRingConn = rawName.contains("RingConn", ignoreCase = true)
+        val isRingConnMac = address.equals("F8:79:99:C0:48:28", ignoreCase = true)
+        val isRingConnName = rawName.contains("RingConn", ignoreCase = true) || rawName.contains("Air-4828", ignoreCase = true)
+        val isRingConn = isRingConnMac || isRingConnName
         val isPaul = isRingConn ||
                      rawName.contains("Pixel Watch", ignoreCase = true) ||
                      rawName.contains("Paul", ignoreCase = true) ||
@@ -383,7 +395,7 @@ object SleepSensorManager : SensorEventListener {
                 logSensorEvent("ParentBleProximity", mapOf(
                     "parent" to "Haley",
                     "wearable" to "Oura Ring",
-                    "device_name" to if (rawName.isNotEmpty()) rawName else "Oura_FEE7",
+                    "device_name" to if (rawName.isNotEmpty()) rawName else "Oura Ring 5",
                     "rssi" to rssi,
                     "proximity" to proximity
                 ))
@@ -402,11 +414,22 @@ object SleepSensorManager : SensorEventListener {
                 logSensorEvent("ParentBleProximity", mapOf(
                     "parent" to "Paul",
                     "wearable" to wearableName,
-                    "device_name" to if (rawName.isNotEmpty()) rawName else "RingConn",
+                    "device_name" to if (rawName.isNotEmpty()) rawName else "RingConn Gen2 Air-4828",
                     "rssi" to rssi,
                     "proximity" to proximity
                 ))
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun restartBleScanner(context: Context) {
+        try {
+            Log.i(TAG, "Cycling BLE scanner to evade Android 30-minute scan timeout")
+            stopBleScanner()
+            startBleScanner(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed cycling BLE scanner: ${e.message}")
         }
     }
 
