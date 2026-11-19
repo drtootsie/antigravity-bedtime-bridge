@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
@@ -306,9 +307,17 @@ object SleepSensorManager : SensorEventListener {
             }
 
             val settings = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .setReportDelay(0)
                 .build()
+
+            val filters = listOf(
+                ScanFilter.Builder().setServiceUuid(OURA_SERVICE_UUID).build(),
+                ScanFilter.Builder().setServiceUuid(OURA_CUSTOM_UUID).build(),
+                ScanFilter.Builder().setDeviceName("Oura Ring 5").build(),
+                ScanFilter.Builder().setDeviceName("RingConn Gen2 Air-4828").build(),
+                ScanFilter.Builder().build() // Wildcard fallback ensures no nearby parent advert is dropped
+            )
 
             scanCallback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult?) {
@@ -325,9 +334,9 @@ object SleepSensorManager : SensorEventListener {
                 }
             }
 
-            bleScanner?.startScan(null, settings, scanCallback)
+            bleScanner?.startScan(filters, settings, scanCallback)
             isBleScanning = true
-            Log.i(TAG, "BLE parent proximity scanner started (Oura / RingConn)")
+            Log.i(TAG, "BLE parent proximity scanner started with hardware offload (Oura / RingConn)")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start BLE scan: ${e.message}")
             isBleScanning = false
@@ -336,8 +345,8 @@ object SleepSensorManager : SensorEventListener {
 
     private fun handleScanResult(result: ScanResult) {
         val rssi = result.rssi
-        // Bedside proximity threshold: ignore background BLE signals weaker than -78 dBm
-        if (rssi < -78) return
+        // Bedside proximity threshold: ignore background BLE signals weaker than -82 dBm (widened from -78 dBm)
+        if (rssi < -82) return
 
         val scanRecord = result.scanRecord
         val rawName = scanRecord?.deviceName ?: runCatching { result.device.name }.getOrNull() ?: ""
@@ -414,6 +423,21 @@ object SleepSensorManager : SensorEventListener {
         }
     }
 
+    fun logParentManualOverride(parent: String, action: String) {
+        val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        _sensorData.value = _sensorData.value.copy(
+            lastParentDetected = "$parent (Manual Tap)",
+            lastEventDescription = "$parent: $action",
+            lastEventTime = timeStr
+        )
+        logSensorEvent("ParentManualCheckIn", mapOf(
+            "parent" to parent,
+            "action" to action,
+            "attribution" to "MANUAL_TAP",
+            "story_playing" to TonieStoryEngine.playbackState.value.isPlaying
+        ))
+    }
+
     private fun logSensorEvent(eventType: String, details: Map<String, Any>) {
         try {
             val now = Date()
@@ -457,9 +481,46 @@ object SleepSensorManager : SensorEventListener {
                 FileWriter(internalFile, true).use { it.write(line) }
             }
 
+            // 3. Wi-Fi live HTTP push to GCP / Cloudflare Tunnel
+            pushTelemetryHttp(json.toString())
+
             Log.d(TAG, "Logged sleep sensor event: $line")
         } catch (e: Exception) {
             Log.w(TAG, "Failed to write sleep sensor event: ${e.message}")
+        }
+    }
+
+    private fun pushTelemetryHttp(jsonPayload: String) {
+        scope.launch(Dispatchers.IO) {
+            val endpoints = listOf(
+                "https://sherman-batch-eugene-discrete.trycloudflare.com/api/bedtime/telemetry",
+                "http://136.115.41.174:8000/api/bedtime/telemetry"
+            )
+            for (urlStr in endpoints) {
+                try {
+                    val url = java.net.URL(urlStr)
+                    val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 3000
+                        readTimeout = 3000
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("x-agy-key", "pancoast-agy-2026")
+                        doOutput = true
+                    }
+                    conn.outputStream.use { os ->
+                        os.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                    }
+                    val code = conn.responseCode
+                    if (code in 200..299) {
+                        Log.i(TAG, "Live Wi-Fi telemetry pushed to $urlStr (code $code)")
+                        break
+                    } else {
+                        Log.w(TAG, "HTTP telemetry returned code $code from $urlStr")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "HTTP telemetry attempt failed for $urlStr: ${e.message}")
+                }
+            }
         }
     }
 }
