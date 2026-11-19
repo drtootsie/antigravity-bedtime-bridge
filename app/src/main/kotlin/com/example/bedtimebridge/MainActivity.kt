@@ -128,9 +128,32 @@ class MainActivity : ComponentActivity() {
             val isOkToWake = currentHour24 in 7..18
 
             // Charging and Bedtime Screen Policy:
-            // Screen stays awake ONLY when docked on charger AND bedtime music is playing AND in sleep mode
+            // Screen stays awake when docked on charger in sleep mode or during night sleep hours
             val isCharging by isDeviceCharging
-            val shouldKeepScreenOn = isCharging && tonieState.isPlaying && (isSleepScreenActive || !isOkToWake)
+            val shouldKeepScreenOn = isCharging && (isSleepScreenActive || !isOkToWake)
+
+            // Bedside override feedback state
+            var bedsideFeedbackText by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(bedsideFeedbackText) {
+                if (bedsideFeedbackText != null) {
+                    delay(2500L)
+                    bedsideFeedbackText = null
+                }
+            }
+
+            fun triggerBedsideOverride(parent: String, action: String) {
+                try {
+                    val vib = context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vib?.vibrate(android.os.VibrationEffect.createOneShot(35L, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vib?.vibrate(35L)
+                    }
+                } catch (_: Exception) {}
+                SleepSensorManager.logParentManualOverride(parent, action)
+                bedsideFeedbackText = "✓ $parent: $action Logged"
+            }
 
             // Toddler Touch-Lock State (Requires 3-second continuous hold to exit sleep screen)
             var isHoldTouching by remember { mutableStateOf(false) }
@@ -329,7 +352,19 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                // Transient Bedside Confirmation Pill
+                                if (bedsideFeedbackText != null) {
+                                    Text(
+                                        text = bedsideFeedbackText ?: "",
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MintCalm
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
 
                                 // Subtle 1-Tap Bedside Parent Override Drawer (Zero Blue Light)
                                 Row(
@@ -342,7 +377,7 @@ class MainActivity : ComponentActivity() {
                                             .background(Color(0xFF19140C))
                                             .border(1.dp, Color(0xFF2E2211), RoundedCornerShape(8.dp))
                                             .clickable {
-                                                SleepSensorManager.logParentManualOverride("Paul", "Bedside Settle")
+                                                triggerBedsideOverride("Paul", "Bedside Settle")
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                     ) {
@@ -355,7 +390,7 @@ class MainActivity : ComponentActivity() {
                                             .background(Color(0xFF19140C))
                                             .border(1.dp, Color(0xFF2E2211), RoundedCornerShape(8.dp))
                                             .clickable {
-                                                SleepSensorManager.logParentManualOverride("Haley", "Bedside Settle")
+                                                triggerBedsideOverride("Haley", "Bedside Settle")
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                     ) {
@@ -368,7 +403,7 @@ class MainActivity : ComponentActivity() {
                                             .background(Color(0xFF0F1B1E))
                                             .border(1.dp, Color(0xFF162B30), RoundedCornerShape(8.dp))
                                             .clickable {
-                                                SleepSensorManager.logParentManualOverride("Parent", "Potty / Water")
+                                                triggerBedsideOverride("Parent", "Potty / Water")
                                             }
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
                                     ) {

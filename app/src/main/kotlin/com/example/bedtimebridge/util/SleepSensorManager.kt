@@ -354,21 +354,23 @@ object SleepSensorManager : SensorEventListener {
 
         val isOura = rawName.contains("Oura", ignoreCase = true) ||
                      uuids.any { it.uuid == OURA_SERVICE_UUID.uuid || it.uuid == OURA_CUSTOM_UUID.uuid || it.toString().contains("fee7", ignoreCase = true) || it.toString().contains("98ed0001", ignoreCase = true) }
+        val isHaley = isOura || rawName.contains("Haley", ignoreCase = true)
 
         val isRingConn = rawName.contains("RingConn", ignoreCase = true)
         val isPaul = isRingConn ||
                      rawName.contains("Pixel Watch", ignoreCase = true) ||
                      rawName.contains("Paul", ignoreCase = true) ||
-                     rawName.contains("Forerunner", ignoreCase = true)
+                     rawName.contains("Forerunner", ignoreCase = true) ||
+                     rawName.contains("Pixel 10", ignoreCase = true)
 
-        if (!isOura && !isPaul) return
+        if (!isHaley && !isPaul) return
 
         val now = System.currentTimeMillis()
         val isBedside = rssi >= -68
         val proximity = if (isBedside) "BEDSIDE" else "IN_ROOM"
         val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
 
-        if (isOura) {
+        if (isHaley) {
             // Debounce Haley logs to max 1 every 25 seconds
             if (now - lastHaleyBleLogTime > 25000L) {
                 lastHaleyBleLogTime = now
