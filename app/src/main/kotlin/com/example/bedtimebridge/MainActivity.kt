@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -162,6 +163,11 @@ class MainActivity : ComponentActivity() {
             // Dynamic Power & Screen policy: keep awake only when docked + playing at night
             LaunchedEffect(shouldKeepScreenOn, isSleepScreenActive, isOkToWake) {
                 applyPowerAndScreenPolicy(shouldKeepScreenOn, isSleepScreenActive, isOkToWake)
+            }
+
+            // Bedside Notification & Ringer Silencing Policy
+            LaunchedEffect(isSleepScreenActive) {
+                setBedsideSilence(isSleepScreenActive)
             }
 
             // Sync with auto-launch trigger if docked while running
@@ -768,8 +774,41 @@ class MainActivity : ComponentActivity() {
         setUltraDimBrightness(false, false)
     }
 
+    private var originalNotificationVolume: Int? = null
+    private var originalRingVolume: Int? = null
+
+    private fun setBedsideSilence(enableSilence: Boolean) {
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (enableSilence) {
+                if (originalNotificationVolume == null) {
+                    originalNotificationVolume = audioManager.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+                }
+                if (originalRingVolume == null) {
+                    originalRingVolume = audioManager.getStreamVolume(AudioManager.STREAM_RING)
+                }
+                audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0)
+                audioManager.setStreamVolume(AudioManager.STREAM_RING, 0, 0)
+                Log.i(TAG, "Bedside silence active: notification & ring streams muted")
+            } else {
+                originalNotificationVolume?.let {
+                    audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, it, 0)
+                }
+                originalRingVolume?.let {
+                    audioManager.setStreamVolume(AudioManager.STREAM_RING, it, 0)
+                }
+                originalNotificationVolume = null
+                originalRingVolume = null
+                Log.i(TAG, "Bedside silence inactive: notification & ring streams restored")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to adjust bedside silence volume: ${e.message}")
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        setBedsideSilence(false)
         SleepSensorManager.stop()
         try {
             unregisterReceiver(powerConnectionReceiver)
