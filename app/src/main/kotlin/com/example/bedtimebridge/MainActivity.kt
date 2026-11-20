@@ -128,9 +128,9 @@ class MainActivity : ComponentActivity() {
             val isOkToWake = currentHour24 in 7..18
 
             // Charging and Bedtime Screen Policy:
-            // Screen stays awake when docked on charger in sleep mode or during night sleep hours
+            // Screen stays awake unconditionally when in sleep mode, or when docked during night sleep hours
             val isCharging by isDeviceCharging
-            val shouldKeepScreenOn = isCharging && (isSleepScreenActive || !isOkToWake)
+            val shouldKeepScreenOn = isSleepScreenActive || (isCharging && !isOkToWake)
 
             // Bedside override feedback state
             var bedsideFeedbackText by remember { mutableStateOf<String?>(null) }
