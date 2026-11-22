@@ -175,6 +175,18 @@ class MainActivity : ComponentActivity() {
                 if (autoLaunchSleepTrigger.value) {
                     isSleepScreenActive = true
                     autoLaunchSleepTrigger.value = false
+                    SleepSensorManager.logSessionStarted("DOCK_AUTO_LAUNCH")
+                }
+            }
+
+            // 7:00 AM OK-To-Wake Event Telemetry
+            var hasLoggedOkToWakeToday by remember { mutableStateOf(false) }
+            LaunchedEffect(isOkToWake) {
+                if (isOkToWake && !hasLoggedOkToWakeToday) {
+                    hasLoggedOkToWakeToday = true
+                    SleepSensorManager.logOkToWakeTriggered()
+                } else if (!isOkToWake) {
+                    hasLoggedOkToWakeToday = false
                 }
             }
 
@@ -225,6 +237,7 @@ class MainActivity : ComponentActivity() {
                 TonieStoryEngine.loadPlaylist()
                 TonieStoryEngine.enforceBedtimeVolume(context)
                 SleepSensorManager.start(context)
+                SleepSensorManager.logSessionStarted(if (isSleepScreenActive) "DOCK_AUTO_LAUNCH" else "APP_LAUNCH")
 
                 // Auto-start Tonie stories loop if not already playing
                 if (!tonieState.isPlaying) {
