@@ -66,6 +66,10 @@ object SleepSensorManager : SensorEventListener {
     private var lightSensor: Sensor? = null
     private var accelSensor: Sensor? = null
 
+    // Adaptive rolling acoustic dB buffer (30 samples = 5 minutes at 10-second intervals)
+    private val rollingDbSamples = java.util.concurrent.ConcurrentLinkedQueue<Float>()
+    private const val MAX_ROLLING_SAMPLES = 30
+
     // Bluetooth Low Energy Parent Proximity Scanning (Oura Ring / RingConn)
     private var bluetoothAdapter: BluetoothAdapter? = null
     private var bleScanner: BluetoothLeScanner? = null
@@ -121,8 +125,26 @@ object SleepSensorManager : SensorEventListener {
                 // Sample acoustic dB
                 val db = sampleAcousticDb(context)
 
-                // Update UI state
-                val isSpike = !isStoryPlaying && db >= 54.0f
+                // Maintain 5-minute rolling average buffer (30 samples @ 10s)
+                rollingDbSamples.add(db)
+                while (rollingDbSamples.size > MAX_ROLLING_SAMPLES) {
+                    rollingDbSamples.poll()
+                }
+                val rollingBaselineDb = if (rollingDbSamples.isNotEmpty()) {
+                    rollingDbSamples.average().toFloat()
+                } else {
+                    40.0f
+                }
+
+                // Adaptive Spike Detection:
+                // Triggers when dB jumps >= 8.5 dB above 5-minute rolling average,
+                // or if room is quiet (baseline < 42 dB) and db >= 54 dB,
+                // or on any clear vocal/cry >= 62 dB.
+                // Works accurately even while Tonie stories or soundscapes are playing!
+                val deltaDb = db - rollingBaselineDb
+                val isSpike = (deltaDb >= 8.5f && db >= 46.0f) ||
+                              (rollingBaselineDb < 42.0f && db >= 54.0f) ||
+                              (db >= 62.0f)
                 val isLightSpike = latestLux >= 2.5f
 
                 val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
@@ -130,13 +152,25 @@ object SleepSensorManager : SensorEventListener {
                 var eventTime = _sensorData.value.lastEventTime
 
                 if (isSpike) {
-                    eventDesc = if (db >= 62.0f) "Crying / Call-Out (${db.toInt()} dB)" else "Bed Restlessness (${db.toInt()} dB)"
+                    val level = when {
+                        db >= 65.0f -> "CRY_LOUD"
+                        db >= 58.0f -> "CRY_VOCAL"
+                        deltaDb >= 8.5f -> "SPIKE_ABOVE_AUDIO"
+                        else -> "BED_RUSTLE"
+                    }
+                    eventDesc = when {
+                        db >= 62.0f -> "Crying / Call-Out (${db.toInt()} dB)"
+                        isStoryPlaying -> "Audio Spike / Call-Out (+${deltaDb.toInt()} dB)"
+                        else -> "Bed Restlessness (${db.toInt()} dB)"
+                    }
                     eventTime = timeStr
                     logSensorEvent("AcousticAlert", mapOf(
                         "db" to db,
+                        "baseline_db" to rollingBaselineDb,
+                        "delta_db" to deltaDb,
                         "lux" to latestLux,
                         "story_playing" to isStoryPlaying,
-                        "level" to if (db >= 62.0f) "CRY_VOCAL" else "BED_RUSTLE"
+                        "level" to level
                     ))
                 }
 
@@ -152,7 +186,8 @@ object SleepSensorManager : SensorEventListener {
                 // Periodic 5-minute telemetry heartbeat (every 30 cycles of 10s)
                 if (cycleCount % 30 == 0) {
                     logSensorEvent("PeriodicTelemetry", mapOf(
-                        "avg_db" to db,
+                        "avg_db" to rollingBaselineDb,
+                        "current_db" to db,
                         "lux" to latestLux,
                         "story_playing" to isStoryPlaying,
                         "ble_scanning" to isBleScanning
@@ -264,13 +299,14 @@ object SleepSensorManager : SensorEventListener {
                 latestAccelMagnitude = mag
 
                 val delta = abs(mag - 9.81f)
-                // If phone is jostled on Qi dock or lifted
-                if (delta >= 1.8f && (now - lastMotionLogTime) > 20000L) {
+                // If phone is jostled on Qi dock or lifted: raised to >= 3.0g with 60-second cooldown
+                // to eliminate false positives from ambient nightstand vibrations or pickup chatter
+                if (delta >= 3.0f && (now - lastMotionLogTime) > 60000L) {
                     lastMotionLogTime = now
                     val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
                     _sensorData.value = _sensorData.value.copy(
                         isMotionDetected = true,
-                        lastEventDescription = "Dock Jostle / Motion",
+                        lastEventDescription = "Dock Jostle / Motion (${String.format(Locale.US, "%.1f", delta)}g)",
                         lastEventTime = timeStr
                     )
                     logSensorEvent("DeviceMotion", mapOf(
@@ -379,14 +415,23 @@ object SleepSensorManager : SensorEventListener {
 
         val now = System.currentTimeMillis()
         val isBedside = rssi >= -68
-        val proximity = if (isBedside) "BEDSIDE" else "IN_ROOM"
+        val proximity = when {
+            rssi >= -68 -> "BEDSIDE"
+            rssi >= -78 -> "IN_ROOM"
+            else -> "NEARBY_HALLWAY"
+        }
         val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
 
         if (isHaley) {
-            // Debounce Haley logs to max 1 every 25 seconds
-            if (now - lastHaleyBleLogTime > 25000L) {
+            // Debounce Haley logs: 45s for weak hallway bleed, 25s for in-room/bedside
+            val debounceMs = if (proximity == "NEARBY_HALLWAY") 45000L else 25000L
+            if (now - lastHaleyBleLogTime > debounceMs) {
                 lastHaleyBleLogTime = now
-                val desc = if (isBedside) "👩 Haley at Bedside ($rssi dBm)" else "👩 Haley in Room ($rssi dBm)"
+                val desc = when (proximity) {
+                    "BEDSIDE" -> "👩 Haley at Bedside ($rssi dBm)"
+                    "IN_ROOM" -> "👩 Haley in Room ($rssi dBm)"
+                    else -> "👩 Haley Nearby / Hallway ($rssi dBm)"
+                }
                 _sensorData.value = _sensorData.value.copy(
                     lastParentDetected = "Haley (Oura Ring)",
                     lastEventDescription = desc,
@@ -401,11 +446,16 @@ object SleepSensorManager : SensorEventListener {
                 ))
             }
         } else if (isPaul) {
-            // Debounce Paul logs to max 1 every 25 seconds
-            if (now - lastPaulBleLogTime > 25000L) {
+            // Debounce Paul logs: 45s for weak hallway bleed, 25s for in-room/bedside
+            val debounceMs = if (proximity == "NEARBY_HALLWAY") 45000L else 25000L
+            if (now - lastPaulBleLogTime > debounceMs) {
                 lastPaulBleLogTime = now
                 val wearableName = if (isRingConn) "RingConn" else "Paul Wearable"
-                val desc = if (isBedside) "👨 Paul at Bedside ($rssi dBm)" else "👨 Paul in Room ($rssi dBm)"
+                val desc = when (proximity) {
+                    "BEDSIDE" -> "👨 Paul at Bedside ($rssi dBm)"
+                    "IN_ROOM" -> "👨 Paul in Room ($rssi dBm)"
+                    else -> "👨 Paul Nearby / Hallway ($rssi dBm)"
+                }
                 _sensorData.value = _sensorData.value.copy(
                     lastParentDetected = "Paul ($wearableName)",
                     lastEventDescription = desc,
@@ -446,6 +496,30 @@ object SleepSensorManager : SensorEventListener {
             scanCallback = null
             bleScanner = null
         }
+    }
+
+    fun logSessionStarted(source: String) {
+        logSensorEvent("SessionStarted", mapOf(
+            "source" to source,
+            "story_playing" to TonieStoryEngine.playbackState.value.isPlaying,
+            "lux" to latestLux
+        ))
+    }
+
+    fun logAudioStateChanged(trackTitle: String, isPlaying: Boolean, positionSec: Int) {
+        logSensorEvent("AudioStateChanged", mapOf(
+            "track" to trackTitle,
+            "is_playing" to isPlaying,
+            "position_sec" to positionSec
+        ))
+    }
+
+    fun logOkToWakeTriggered() {
+        logSensorEvent("OkToWakeTriggered", mapOf(
+            "target" to "7:00 AM OK-To-Wake Sun Activated",
+            "story_playing" to TonieStoryEngine.playbackState.value.isPlaying,
+            "lux" to latestLux
+        ))
     }
 
     fun logParentManualOverride(parent: String, action: String) {

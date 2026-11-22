@@ -126,6 +126,8 @@ object TonieStoryEngine {
                 isVolumeClamped = true
             )
 
+            SleepSensorManager.logAudioStateChanged(track.title, true, 0)
+
             mp.setOnCompletionListener {
                 onTrackCompleted(context)
             }
@@ -156,11 +158,13 @@ object TonieStoryEngine {
             mp.pause()
             _playbackState.value = _playbackState.value.copy(isPlaying = false)
             progressJob?.cancel()
+            SleepSensorManager.logAudioStateChanged(_playbackState.value.currentTrackTitle, false, _playbackState.value.currentPositionSeconds)
         } else if (mp != null) {
             enforceBedtimeVolume(context)
             mp.start()
             _playbackState.value = _playbackState.value.copy(isPlaying = true)
             startProgressTracker(context)
+            SleepSensorManager.logAudioStateChanged(_playbackState.value.currentTrackTitle, true, _playbackState.value.currentPositionSeconds)
         } else {
             playTrack(context, currentIndex)
         }
@@ -196,6 +200,8 @@ object TonieStoryEngine {
     }
 
     fun stop() {
+        val lastTitle = _playbackState.value.currentTrackTitle
+        val lastPos = _playbackState.value.currentPositionSeconds
         progressJob?.cancel()
         fadeJob?.cancel()
         try {
@@ -208,5 +214,6 @@ object TonieStoryEngine {
         } catch (_: Exception) {}
         mediaPlayer = null
         _playbackState.value = _playbackState.value.copy(isPlaying = false, currentPositionSeconds = 0)
+        SleepSensorManager.logAudioStateChanged(lastTitle, false, lastPos)
     }
 }
