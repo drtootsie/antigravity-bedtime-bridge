@@ -7,7 +7,6 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.util.Log
 import com.example.bedtimebridge.MainActivity
-import com.example.bedtimebridge.util.TonieStoryEngine
 import java.util.Calendar
 
 class BedtimeDockReceiver : BroadcastReceiver() {
@@ -43,9 +42,6 @@ class BedtimeDockReceiver : BroadcastReceiver() {
             }
 
             if (shouldLaunch) {
-                // Clamp volume before audio begins
-                TonieStoryEngine.enforceBedtimeVolume(context)
-
                 val launchIntent = Intent(context, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                     putExtra(MainActivity.EXTRA_AUTO_LAUNCH_SLEEP, true)
