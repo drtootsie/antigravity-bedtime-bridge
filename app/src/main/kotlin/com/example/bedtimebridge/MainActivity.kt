@@ -235,7 +235,6 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 TonieStoryEngine.loadPlaylist()
-                TonieStoryEngine.enforceBedtimeVolume(context)
                 SleepSensorManager.start(context)
                 SleepSensorManager.logSessionStarted(if (isSleepScreenActive) "DOCK_AUTO_LAUNCH" else "APP_LAUNCH")
 

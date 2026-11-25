@@ -2,7 +2,6 @@ package com.example.bedtimebridge.util
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.PowerManager
@@ -31,7 +30,7 @@ data class ToniePlaybackState(
     val currentPositionSeconds: Int = 0,
     val durationSeconds: Int = 0,
     val isInfiniteLoop: Boolean = true,
-    val isVolumeClamped: Boolean = true
+    val isVolumeClamped: Boolean = false
 )
 
 object TonieStoryEngine {
@@ -74,19 +73,11 @@ object TonieStoryEngine {
     }
 
     /**
-     * Ensures media volume is initialized to 100% (maxVol, Step 25/25 on Pixel 7a) for clear,
-     * unconstrained room projection across Theo's bedroom, without artificial cutoffs or downward clamps.
+     * Respects the device's current hardware STREAM_MUSIC volume without overriding or
+     * resetting it between stories, on resume, or on dock launch.
      */
-    fun enforceBedtimeVolume(context: Context) {
-        try {
-            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            // Initialize/raise to 100% (maxVol) so across-the-room storytelling is heard loudly and clearly
-            if (currentVol < maxVol) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, 0)
-            }
-        } catch (_: Exception) {}
+    fun enforceBedtimeVolume(@Suppress("UNUSED_PARAMETER") context: Context) {
+        // Intentionally no-op: preserve user-selected hardware media volume across tracks.
     }
 
     fun playTrack(context: Context, index: Int) {
@@ -98,7 +89,6 @@ object TonieStoryEngine {
         val track = playlist[currentIndex]
 
         stop()
-        enforceBedtimeVolume(context)
 
         try {
             val mp = MediaPlayer().apply {
@@ -123,7 +113,7 @@ object TonieStoryEngine {
                 totalTracks = playlist.size,
                 durationSeconds = mp.duration / 1000,
                 currentPositionSeconds = 0,
-                isVolumeClamped = true
+                isVolumeClamped = false
             )
 
             SleepSensorManager.logAudioStateChanged(track.title, true, 0)
@@ -160,7 +150,6 @@ object TonieStoryEngine {
             progressJob?.cancel()
             SleepSensorManager.logAudioStateChanged(_playbackState.value.currentTrackTitle, false, _playbackState.value.currentPositionSeconds)
         } else if (mp != null) {
-            enforceBedtimeVolume(context)
             mp.start()
             _playbackState.value = _playbackState.value.copy(isPlaying = true)
             startProgressTracker(context)
