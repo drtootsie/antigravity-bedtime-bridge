@@ -58,3 +58,23 @@ jobs:
           body: Automated Android APK build for Theo's Bedtime Bridge v${{ steps.version.outputs.name }}.
           files: BedtimeBridge.apk
           make_latest: true
+
+      - name: Publish single-commit apk-latest branch for SSH staging
+        env:
+          APP_VER: ${{ steps.version.outputs.name }}
+        run: |
+          export APK_SHA256=$(sha256sum BedtimeBridge.apk | awk '{print $1}')
+          export APK_SIZE=$(stat -c%s BedtimeBridge.apk)
+          STAGE_DIR=$(mktemp -d)
+          cp BedtimeBridge.apk "$STAGE_DIR/BedtimeBridge.apk"
+          python3 -c 'import json, os, datetime; print(json.dumps({"version": os.environ["APP_VER"], "commit": os.environ["GITHUB_SHA"], "sha256": os.environ["APK_SHA256"], "size_bytes": int(os.environ["APK_SIZE"]), "built_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, indent=2))' > "$STAGE_DIR/build-meta.json"
+          cd "$STAGE_DIR"
+          git init -b apk-latest
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add BedtimeBridge.apk build-meta.json
+          git commit -m "build: stage BedtimeBridge v${APP_VER} (${GITHUB_SHA})"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin apk-latest:refs/heads/apk-latest
+
+
