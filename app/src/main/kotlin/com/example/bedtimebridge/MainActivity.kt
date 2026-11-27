@@ -125,8 +125,12 @@ class MainActivity : ComponentActivity() {
             var currentHour24 by remember {
                 mutableIntStateOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
             }
-            // 7:00 AM OK-To-Wake condition (7:00 AM - 6:59 PM = Daytime Wake, 7:00 PM - 6:59 AM = Night Sleep)
-            val isOkToWake = currentHour24 in 7..18
+            var currentMinute by remember {
+                mutableIntStateOf(Calendar.getInstance().get(Calendar.MINUTE))
+            }
+            // 7:15 AM OK-To-Wake condition (7:15 AM - 6:59 PM = Daytime Wake, 7:00 PM - 7:14 AM = Night Sleep)
+            val currentMinuteOfDay = currentHour24 * 60 + currentMinute
+            val isOkToWake = currentMinuteOfDay in (7 * 60 + 15) until (19 * 60)
 
             // Charging and Bedtime Screen Policy:
             // Screen stays awake unconditionally when in sleep mode, or when docked during night sleep hours
@@ -179,7 +183,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 7:00 AM OK-To-Wake Event Telemetry
+            // 7:15 AM OK-To-Wake Event Telemetry
             var hasLoggedOkToWakeToday by remember { mutableStateOf(false) }
             LaunchedEffect(isOkToWake) {
                 if (isOkToWake && !hasLoggedOkToWakeToday) {
@@ -249,6 +253,7 @@ class MainActivity : ComponentActivity() {
                     currentTime = SimpleDateFormat("h:mm", Locale.getDefault()).format(now)
                     currentAmPm = SimpleDateFormat("a", Locale.getDefault()).format(now)
                     currentHour24 = cal.get(Calendar.HOUR_OF_DAY)
+                    currentMinute = cal.get(Calendar.MINUTE)
                     delay(3000L)
                 }
             }
@@ -319,7 +324,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    text = if (isOkToWake) "☀️ 7:00 AM • OK TO WAKE UP!" else "🌙 Night time • Stay cozy in bed",
+                                    text = if (isOkToWake) "☀️ 7:15 AM • OK TO WAKE UP!" else "🌙 Night time • Stay cozy in bed",
                                     fontSize = 17.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
@@ -535,7 +540,7 @@ class MainActivity : ComponentActivity() {
 
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = if (isOkToWake) "☀️ 7:00 AM • OK TO WAKE UP!" else "Target Wake: 7:00 AM CST (Stay Cozy in Bed 🌙)",
+                                text = if (isOkToWake) "☀️ 7:15 AM • OK TO WAKE UP!" else "Target Wake: 7:15 AM CST (Stay Cozy in Bed 🌙)",
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.SemiBold,
@@ -717,7 +722,7 @@ class MainActivity : ComponentActivity() {
     private fun setUltraDimBrightness(enableDim: Boolean, isWake: Boolean = false) {
         val lp = window.attributes
         lp.screenBrightness = when {
-            isWake -> 0.18f // Gentle morning wake illumination for 7:00 AM OK-To-Wake
+            isWake -> 0.18f // Gentle morning wake illumination for 7:15 AM OK-To-Wake
             enableDim -> 0.035f // 3.5% OLED keep-alive dim (prevents hardware panel sleep, pure black pixels stay zero-emission)
             else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         }

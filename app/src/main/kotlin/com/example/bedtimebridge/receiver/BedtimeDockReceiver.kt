@@ -24,8 +24,8 @@ class BedtimeDockReceiver : BroadcastReceiver() {
             val minute = cal.get(Calendar.MINUTE)
             val timeInMinutes = hour * 60 + minute
 
-            // Widened bedtime window: 6:00 PM (18:00 = 1080 min) to 7:00 AM (07:00 = 420 min)
-            val isBedtimeWindow = (timeInMinutes >= 18 * 60) || (timeInMinutes < 7 * 60)
+            // Widened bedtime window: 6:00 PM (18:00 = 1080 min) to 7:15 AM (07:15 = 435 min)
+            val isBedtimeWindow = (timeInMinutes >= 18 * 60) || (timeInMinutes < 7 * 60 + 15)
 
             Log.i(TAG, "Event $action at %02d:%02d. In bedtime window: %b".format(hour, minute, isBedtimeWindow))
 
