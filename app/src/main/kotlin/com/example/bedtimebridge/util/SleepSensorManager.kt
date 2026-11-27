@@ -516,7 +516,7 @@ object SleepSensorManager : SensorEventListener {
 
     fun logOkToWakeTriggered() {
         logSensorEvent("OkToWakeTriggered", mapOf(
-            "target" to "7:00 AM OK-To-Wake Sun Activated",
+            "target" to "7:15 AM OK-To-Wake Sun Activated",
             "story_playing" to TonieStoryEngine.playbackState.value.isPlaying,
             "lux" to latestLux
         ))
