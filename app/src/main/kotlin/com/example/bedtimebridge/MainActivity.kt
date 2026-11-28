@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.bedtimebridge.util.BedtimePolicies
 import com.example.bedtimebridge.util.SleepSensorManager
 import com.example.bedtimebridge.util.TonieStoryEngine
 import kotlinx.coroutines.delay
@@ -129,13 +130,12 @@ class MainActivity : ComponentActivity() {
                 mutableIntStateOf(Calendar.getInstance().get(Calendar.MINUTE))
             }
             // 7:15 AM OK-To-Wake condition (7:15 AM - 6:59 PM = Daytime Wake, 7:00 PM - 7:14 AM = Night Sleep)
-            val currentMinuteOfDay = currentHour24 * 60 + currentMinute
-            val isOkToWake = currentMinuteOfDay in (7 * 60 + 15) until (19 * 60)
+            val isOkToWake = BedtimePolicies.isOkToWake(currentHour24, currentMinute)
 
             // Charging and Bedtime Screen Policy:
             // Screen stays awake unconditionally when in sleep mode, or when docked during night sleep hours
             val isCharging by isDeviceCharging
-            val shouldKeepScreenOn = isSleepScreenActive || (isCharging && !isOkToWake)
+            val shouldKeepScreenOn = BedtimePolicies.shouldKeepScreenOn(isSleepScreenActive, isCharging, isOkToWake)
 
             // Bedside override feedback state
             var bedsideFeedbackText by remember { mutableStateOf<String?>(null) }
@@ -721,11 +721,11 @@ class MainActivity : ComponentActivity() {
 
     private fun setUltraDimBrightness(enableDim: Boolean, isWake: Boolean = false) {
         val lp = window.attributes
-        lp.screenBrightness = when {
-            isWake -> 0.18f // Gentle morning wake illumination for 7:15 AM OK-To-Wake
-            enableDim -> 0.035f // 3.5% OLED keep-alive dim (prevents hardware panel sleep, pure black pixels stay zero-emission)
-            else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        }
+        lp.screenBrightness = BedtimePolicies.computeScreenBrightness(
+            enableDim = enableDim,
+            isWake = isWake,
+            brightnessOverrideNone = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        )
         window.attributes = lp
     }
 

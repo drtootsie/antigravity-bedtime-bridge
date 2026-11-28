@@ -52,14 +52,11 @@ object TonieStoryEngine {
     fun loadPlaylist(): List<TonieTrack> {
         val tracks = mutableListOf<TonieTrack>()
         if (storiesDir.exists() && storiesDir.isDirectory) {
-            val files = storiesDir.listFiles { f -> 
-                f.extension.equals("mp3", ignoreCase = true) && !f.name.contains("Noise", ignoreCase = true)
+            val files = storiesDir.listFiles { f ->
+                BedtimePolicies.isStoryAudioFileName(f.name)
             }
             files?.sortedBy { it.name }?.forEach { f ->
-                val cleanName = f.nameWithoutExtension
-                    .replace(Regex("^\\d+\\s*-\\s*"), "") // strip "01 - "
-                    .replace("(Loop 2)", "🌙")
-                    .replace("(Encore Closer)", "⭐")
+                val cleanName = BedtimePolicies.sanitizeTonieTrackTitle(f.nameWithoutExtension)
                 tracks.add(TonieTrack(title = cleanName, file = f))
             }
         }

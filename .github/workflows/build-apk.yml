@@ -6,6 +6,9 @@ on:
       - main
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -27,6 +30,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Run Kotlin JUnit 4 regression suite
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Run Bedtime Bridge contract & manifest regression tests
+        run: python3 -m unittest discover -s tests -v
+
       - name: Extract app version
         id: version
         run: |
@@ -34,9 +45,7 @@ jobs:
           echo "name=${VER:-dev}" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK (sideload-ready)
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon
 
       - name: Stage BedtimeBridge.apk
         run: |
@@ -51,6 +60,7 @@ jobs:
           retention-days: 90
 
       - name: Publish rolling latest GitHub Release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.name }}
@@ -60,6 +70,7 @@ jobs:
           make_latest: true
 
       - name: Publish single-commit apk-latest branch for SSH staging
+        if: github.event_name != 'pull_request'
         env:
           APP_VER: ${{ steps.version.outputs.name }}
         run: |

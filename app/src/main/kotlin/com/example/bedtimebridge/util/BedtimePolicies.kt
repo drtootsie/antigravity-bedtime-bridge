@@ -1,0 +1,134 @@
+package com.example.bedtimebridge.util
+
+enum class BleProximityZone(val wireValue: String, val debounceMs: Long) {
+    BEDSIDE("BEDSIDE", 25000L),
+    IN_ROOM("IN_ROOM", 25000L),
+    NEARBY_HALLWAY("NEARBY_HALLWAY", 45000L)
+}
+
+enum class ParentIdentity {
+    HALEY,
+    PAUL
+}
+
+data class WearableMatch(
+    val parent: ParentIdentity,
+    val wearableName: String
+)
+
+/**
+ * Pure, JVM-testable bedtime domain policies shared across MainActivity,
+ * BedtimeDockReceiver, SleepSensorManager, TonieStoryEngine, and CircadianSoundEngine.
+ */
+object BedtimePolicies {
+    const val OK_TO_WAKE_START_MINUTE = 7 * 60 + 15 // 7:15 AM
+    const val OK_TO_WAKE_END_MINUTE = 19 * 60       // 7:00 PM
+    const val DOCK_WINDOW_START_MINUTE = 18 * 60    // 6:00 PM
+    const val DOCK_WINDOW_END_MINUTE = 7 * 60 + 15  // 7:15 AM
+    const val ULTRA_DIM_BRIGHTNESS = 0.035f
+    const val WAKE_BRIGHTNESS = 0.18f
+    const val RINGCONN_STATIC_MAC = "F8:79:99:C0:48:28"
+
+    fun isOkToWake(hour24: Int, minute: Int): Boolean {
+        val minuteOfDay = hour24 * 60 + minute
+        return minuteOfDay in OK_TO_WAKE_START_MINUTE until OK_TO_WAKE_END_MINUTE
+    }
+
+    fun isDockBedtimeWindow(hour24: Int, minute: Int): Boolean {
+        val minuteOfDay = hour24 * 60 + minute
+        return (minuteOfDay >= DOCK_WINDOW_START_MINUTE) || (minuteOfDay < DOCK_WINDOW_END_MINUTE)
+    }
+
+    fun shouldKeepScreenOn(
+        isSleepScreenActive: Boolean,
+        isCharging: Boolean,
+        isOkToWake: Boolean
+    ): Boolean {
+        return isSleepScreenActive || (isCharging && !isOkToWake)
+    }
+
+    fun computeScreenBrightness(
+        enableDim: Boolean,
+        isWake: Boolean,
+        brightnessOverrideNone: Float = -1.0f
+    ): Float {
+        return when {
+            isWake -> WAKE_BRIGHTNESS
+            enableDim -> ULTRA_DIM_BRIGHTNESS
+            else -> brightnessOverrideNone
+        }
+    }
+
+    fun evaluateAcousticSpike(db: Float, rollingBaselineDb: Float): Boolean {
+        val deltaDb = db - rollingBaselineDb
+        return (deltaDb >= 8.5f && db >= 46.0f) ||
+            (rollingBaselineDb < 42.0f && db >= 54.0f) ||
+            (db >= 62.0f)
+    }
+
+    fun classifyAcousticLevel(db: Float, deltaDb: Float): String {
+        return when {
+            db >= 65.0f -> "CRY_LOUD"
+            db >= 58.0f -> "CRY_VOCAL"
+            deltaDb >= 8.5f -> "SPIKE_ABOVE_AUDIO"
+            else -> "BED_RUSTLE"
+        }
+    }
+
+    fun classifyBleProximity(rssi: Int): BleProximityZone? {
+        if (rssi < -88) return null
+        return when {
+            rssi >= -68 -> BleProximityZone.BEDSIDE
+            rssi >= -78 -> BleProximityZone.IN_ROOM
+            else -> BleProximityZone.NEARBY_HALLWAY
+        }
+    }
+
+    fun identifyParentWearable(
+        address: String,
+        rawName: String,
+        hasOuraMfg: Boolean,
+        hasOuraUuid: Boolean
+    ): WearableMatch? {
+        val isOura = hasOuraMfg || hasOuraUuid || rawName.contains("Oura", ignoreCase = true)
+        val isHaley = isOura || rawName.contains("Haley", ignoreCase = true)
+        if (isHaley) {
+            return WearableMatch(ParentIdentity.HALEY, "Oura Ring")
+        }
+
+        val isRingConnMac = address.equals(RINGCONN_STATIC_MAC, ignoreCase = true)
+        val isRingConnName = rawName.contains("RingConn", ignoreCase = true) ||
+            rawName.contains("Air-4828", ignoreCase = true)
+        val isRingConn = isRingConnMac || isRingConnName
+        val isPaul = isRingConn ||
+            rawName.contains("Pixel Watch", ignoreCase = true) ||
+            rawName.contains("Paul", ignoreCase = true) ||
+            rawName.contains("Forerunner", ignoreCase = true) ||
+            rawName.contains("Pixel 10", ignoreCase = true)
+        if (isPaul) {
+            val wearable = if (isRingConn) "RingConn" else "Paul Wearable"
+            return WearableMatch(ParentIdentity.PAUL, wearable)
+        }
+        return null
+    }
+
+    fun isStoryAudioFileName(fileName: String): Boolean {
+        return fileName.endsWith(".mp3", ignoreCase = true) &&
+            !fileName.contains("Noise", ignoreCase = true)
+    }
+
+    fun sanitizeTonieTrackTitle(nameWithoutExtension: String): String {
+        return nameWithoutExtension
+            .replace(Regex("^\\d+\\s*-\\s*"), "")
+            .replace("(Loop 2)", "🌙")
+            .replace("(Encore Closer)", "⭐")
+    }
+
+    fun computeFadeOutVolume(startingVolume: Float, remainingSeconds: Int): Float {
+        return if (remainingSeconds in 1..30) {
+            (startingVolume * (remainingSeconds / 30.0f)).coerceAtLeast(0.001f)
+        } else {
+            startingVolume
+        }
+    }
+}

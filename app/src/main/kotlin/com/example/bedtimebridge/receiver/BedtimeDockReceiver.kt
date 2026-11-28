@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.util.Log
 import com.example.bedtimebridge.MainActivity
+import com.example.bedtimebridge.util.BedtimePolicies
 import java.util.Calendar
 
 class BedtimeDockReceiver : BroadcastReceiver() {
@@ -22,10 +23,8 @@ class BedtimeDockReceiver : BroadcastReceiver() {
             val cal = Calendar.getInstance()
             val hour = cal.get(Calendar.HOUR_OF_DAY)
             val minute = cal.get(Calendar.MINUTE)
-            val timeInMinutes = hour * 60 + minute
-
-            // Widened bedtime window: 6:00 PM (18:00 = 1080 min) to 7:15 AM (07:15 = 435 min)
-            val isBedtimeWindow = (timeInMinutes >= 18 * 60) || (timeInMinutes < 7 * 60 + 15)
+            // Widened bedtime window: 6:00 PM (18:00) to 7:15 AM (07:15)
+            val isBedtimeWindow = BedtimePolicies.isDockBedtimeWindow(hour, minute)
 
             Log.i(TAG, "Event $action at %02d:%02d. In bedtime window: %b".format(hour, minute, isBedtimeWindow))
 

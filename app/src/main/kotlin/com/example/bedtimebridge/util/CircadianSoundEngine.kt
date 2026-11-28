@@ -162,9 +162,7 @@ object CircadianSoundEngine {
                     onTick?.invoke(remainingSeconds)
 
                     // Graceful fade-out over final 30 seconds
-                    if (remainingSeconds in 1..30) {
-                        currentVolume = (startingVolume * (remainingSeconds / 30.0f)).coerceAtLeast(0.001f)
-                    }
+                    currentVolume = BedtimePolicies.computeFadeOutVolume(startingVolume, remainingSeconds)
                 }
                 if (isPlaying) {
                     stop()
