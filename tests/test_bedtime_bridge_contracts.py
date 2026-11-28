@@ -78,9 +78,8 @@ class TestBedtimeBridgeDomainInvariants(unittest.TestCase):
 
         for kt in kt_files:
             src = kt.read_text(encoding="utf-8")
-            # Strip string literals & line comments before counting structural braces
-            cleaned = re.sub(r"//.*", "", src)
-            cleaned = re.sub(r'"(?:\\.|[^"\\])*"', '""', cleaned)
+            # Strip string literals and line comments in one pass so "https://..." isn't treated as a comment
+            cleaned = re.sub(r'"(?:\\.|[^"\\])*"|//.*', lambda m: '""' if m.group(0).startswith('"') else "", src)
             self.assertEqual(
                 cleaned.count("{"),
                 cleaned.count("}"),
@@ -111,6 +110,18 @@ class TestBedtimeBridgeDomainInvariants(unittest.TestCase):
         # Parent BLE hardware offload filters remain intact
         self.assertIn("0x02b2", sensor)
         self.assertIn("F8:79:99:C0:48:28", sensor)
+
+    def test_telemetry_uses_permanent_domain_with_override_and_no_stale_tunnels(self):
+        policies = (KOTLIN_ROOT / "util" / "BedtimePolicies.kt").read_text(encoding="utf-8")
+        sensor = (KOTLIN_ROOT / "util" / "SleepSensorManager.kt").read_text(encoding="utf-8")
+        main_act = (KOTLIN_ROOT / "MainActivity.kt").read_text(encoding="utf-8")
+
+        self.assertNotIn("trycloudflare.com", sensor)
+        self.assertIn("https://agy.pepperpancoast.com/api/bedtime/telemetry", policies)
+        self.assertIn("http://136.115.41.174:8000/api/bedtime/telemetry", policies)
+        self.assertIn("BedtimePolicies.resolveTelemetryEndpoints(", sensor)
+        self.assertIn("setTelemetryEndpointOverride", sensor)
+        self.assertIn("setTelemetryEndpointOverride", main_act)
 
 
 if __name__ == "__main__":
