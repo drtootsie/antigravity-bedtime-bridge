@@ -1,0 +1,118 @@
+package com.example.bedtimebridge
+
+import com.example.bedtimebridge.util.BedtimePolicies
+import com.example.bedtimebridge.util.BleProximityZone
+import com.example.bedtimebridge.util.ParentIdentity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BedtimePoliciesTest {
+
+    @Test
+    fun okToWakeUnifiesAt715AmAndEndsAt700Pm() {
+        assertFalse(BedtimePolicies.isOkToWake(5, 0))
+        assertFalse(BedtimePolicies.isOkToWake(7, 14))
+        assertTrue(BedtimePolicies.isOkToWake(7, 15))
+        assertTrue(BedtimePolicies.isOkToWake(12, 0))
+        assertTrue(BedtimePolicies.isOkToWake(18, 59))
+        assertFalse(BedtimePolicies.isOkToWake(19, 0))
+        assertFalse(BedtimePolicies.isOkToWake(23, 59))
+        assertFalse(BedtimePolicies.isOkToWake(0, 0))
+    }
+
+    @Test
+    fun dockBedtimeWindowCovers600PmThrough714Am() {
+        assertFalse(BedtimePolicies.isDockBedtimeWindow(7, 15))
+        assertFalse(BedtimePolicies.isDockBedtimeWindow(17, 59))
+        assertTrue(BedtimePolicies.isDockBedtimeWindow(18, 0))
+        assertTrue(BedtimePolicies.isDockBedtimeWindow(22, 30))
+        assertTrue(BedtimePolicies.isDockBedtimeWindow(0, 0))
+        assertTrue(BedtimePolicies.isDockBedtimeWindow(5, 0))
+        assertTrue(BedtimePolicies.isDockBedtimeWindow(7, 14))
+    }
+
+    @Test
+    fun screenKeepAwakeAndBrightnessProtectOledAndSleep() {
+        assertTrue(BedtimePolicies.shouldKeepScreenOn(isSleepScreenActive = true, isCharging = false, isOkToWake = true))
+        assertTrue(BedtimePolicies.shouldKeepScreenOn(isSleepScreenActive = false, isCharging = true, isOkToWake = false))
+        assertFalse(BedtimePolicies.shouldKeepScreenOn(isSleepScreenActive = false, isCharging = true, isOkToWake = true))
+        assertFalse(BedtimePolicies.shouldKeepScreenOn(isSleepScreenActive = false, isCharging = false, isOkToWake = false))
+
+        assertEquals(0.18f, BedtimePolicies.computeScreenBrightness(enableDim = true, isWake = true), 0.0001f)
+        assertEquals(0.035f, BedtimePolicies.computeScreenBrightness(enableDim = true, isWake = false), 0.0001f)
+        assertEquals(-1.0f, BedtimePolicies.computeScreenBrightness(enableDim = false, isWake = false), 0.0001f)
+    }
+
+    @Test
+    fun acousticSpikeDetectsCriesAndAdaptiveJumpsOverStories() {
+        // Quiet ambient brown noise (~38 dB) -> no spike
+        assertFalse(BedtimePolicies.evaluateAcousticSpike(db = 39.0f, rollingBaselineDb = 38.0f))
+        // Story playing at 45 dB -> steady 48 dB is not a spike
+        assertFalse(BedtimePolicies.evaluateAcousticSpike(db = 48.0f, rollingBaselineDb = 45.0f))
+        // Adaptive spike (+9 dB over 42 dB story = 51 dB) -> spike!
+        assertTrue(BedtimePolicies.evaluateAcousticSpike(db = 51.0f, rollingBaselineDb = 42.0f))
+        // Quiet room stirring (>= 54 dB with baseline < 42 dB) -> spike!
+        assertTrue(BedtimePolicies.evaluateAcousticSpike(db = 54.0f, rollingBaselineDb = 38.0f))
+        // Clear cry (>= 62 dB) even against louder baseline -> spike!
+        assertTrue(BedtimePolicies.evaluateAcousticSpike(db = 62.0f, rollingBaselineDb = 58.0f))
+
+        assertEquals("CRY_LOUD", BedtimePolicies.classifyAcousticLevel(66.0f, 12.0f))
+        assertEquals("CRY_VOCAL", BedtimePolicies.classifyAcousticLevel(59.0f, 10.0f))
+        assertEquals("SPIKE_ABOVE_AUDIO", BedtimePolicies.classifyAcousticLevel(50.0f, 9.0f))
+        assertEquals("BED_RUSTLE", BedtimePolicies.classifyAcousticLevel(55.0f, 6.0f))
+    }
+
+    @Test
+    fun bleProximityAndParentWearableClassificationWorksForHaleyAndPaul() {
+        assertNull(BedtimePolicies.classifyBleProximity(-89))
+        assertEquals(BleProximityZone.NEARBY_HALLWAY, BedtimePolicies.classifyBleProximity(-88))
+        assertEquals(BleProximityZone.NEARBY_HALLWAY, BedtimePolicies.classifyBleProximity(-79))
+        assertEquals(BleProximityZone.IN_ROOM, BedtimePolicies.classifyBleProximity(-78))
+        assertEquals(BleProximityZone.IN_ROOM, BedtimePolicies.classifyBleProximity(-69))
+        assertEquals(BleProximityZone.BEDSIDE, BedtimePolicies.classifyBleProximity(-68))
+        assertEquals(25000L, BleProximityZone.BEDSIDE.debounceMs)
+        assertEquals(45000L, BleProximityZone.NEARBY_HALLWAY.debounceMs)
+
+        val haleyMfg = BedtimePolicies.identifyParentWearable("AA:BB:CC:DD:EE:FF", "", hasOuraMfg = true, hasOuraUuid = false)
+        assertNotNull(haleyMfg)
+        assertEquals(ParentIdentity.HALEY, haleyMfg!!.parent)
+        assertEquals("Oura Ring", haleyMfg.wearableName)
+
+        val paulMac = BedtimePolicies.identifyParentWearable("f8:79:99:c0:48:28", "", hasOuraMfg = false, hasOuraUuid = false)
+        assertNotNull(paulMac)
+        assertEquals(ParentIdentity.PAUL, paulMac!!.parent)
+        assertEquals("RingConn", paulMac.wearableName)
+
+        val paulWatch = BedtimePolicies.identifyParentWearable("11:22:33:44:55:66", "Forerunner 945", hasOuraMfg = false, hasOuraUuid = false)
+        assertNotNull(paulWatch)
+        assertEquals(ParentIdentity.PAUL, paulWatch!!.parent)
+        assertEquals("Paul Wearable", paulWatch.wearableName)
+
+        assertNull(BedtimePolicies.identifyParentWearable("11:22:33:44:55:66", "Random Speaker", hasOuraMfg = false, hasOuraUuid = false))
+    }
+
+    @Test
+    fun toniePlaylistFilterAndTitleSanitizationFollowStoryRules() {
+        assertTrue(BedtimePolicies.isStoryAudioFileName("01 - The Kitty Maid.mp3"))
+        assertTrue(BedtimePolicies.isStoryAudioFileName("02 - Story.MP3"))
+        assertFalse(BedtimePolicies.isStoryAudioFileName("00 - Theo Brown Noise.mp3"))
+        assertFalse(BedtimePolicies.isStoryAudioFileName("notes.txt"))
+
+        assertEquals("The Kitty Maid", BedtimePolicies.sanitizeTonieTrackTitle("01 - The Kitty Maid"))
+        assertEquals("Dream Train 🌙", BedtimePolicies.sanitizeTonieTrackTitle("05 - Dream Train (Loop 2)"))
+        assertEquals("Goodnight ⭐", BedtimePolicies.sanitizeTonieTrackTitle("09 - Goodnight (Encore Closer)"))
+    }
+
+    @Test
+    fun circadianFadeOutStepsSmoothlyDownOverFinal30Seconds() {
+        assertEquals(0.22f, BedtimePolicies.computeFadeOutVolume(0.22f, 45), 0.0001f)
+        assertEquals(0.22f, BedtimePolicies.computeFadeOutVolume(0.22f, 30), 0.0001f)
+        assertEquals(0.11f, BedtimePolicies.computeFadeOutVolume(0.22f, 15), 0.0001f)
+        assertTrue(BedtimePolicies.computeFadeOutVolume(0.22f, 1) >= 0.001f)
+        assertEquals(0.001f, BedtimePolicies.computeFadeOutVolume(0.001f, 1), 0.0001f)
+    }
+}

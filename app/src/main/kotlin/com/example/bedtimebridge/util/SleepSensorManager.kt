@@ -142,9 +142,7 @@ object SleepSensorManager : SensorEventListener {
                 // or on any clear vocal/cry >= 62 dB.
                 // Works accurately even while Tonie stories or soundscapes are playing!
                 val deltaDb = db - rollingBaselineDb
-                val isSpike = (deltaDb >= 8.5f && db >= 46.0f) ||
-                              (rollingBaselineDb < 42.0f && db >= 54.0f) ||
-                              (db >= 62.0f)
+                val isSpike = BedtimePolicies.evaluateAcousticSpike(db, rollingBaselineDb)
                 val isLightSpike = latestLux >= 2.5f
 
                 val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
@@ -152,12 +150,7 @@ object SleepSensorManager : SensorEventListener {
                 var eventTime = _sensorData.value.lastEventTime
 
                 if (isSpike) {
-                    val level = when {
-                        db >= 65.0f -> "CRY_LOUD"
-                        db >= 58.0f -> "CRY_VOCAL"
-                        deltaDb >= 8.5f -> "SPIKE_ABOVE_AUDIO"
-                        else -> "BED_RUSTLE"
-                    }
+                    val level = BedtimePolicies.classifyAcousticLevel(db, deltaDb)
                     eventDesc = when {
                         db >= 62.0f -> "Crying / Call-Out (${db.toInt()} dB)"
                         isStoryPlaying -> "Audio Spike / Call-Out (+${deltaDb.toInt()} dB)"
@@ -388,8 +381,7 @@ object SleepSensorManager : SensorEventListener {
 
     private fun handleScanResult(result: ScanResult) {
         val rssi = result.rssi
-        // Bedside proximity threshold: ignore background BLE signals weaker than -88 dBm (widened from -82 dBm to catch walk-bys)
-        if (rssi < -88) return
+        val proximityZone = BedtimePolicies.classifyBleProximity(rssi) ?: return
 
         val scanRecord = result.scanRecord
         val device = result.device
@@ -399,32 +391,15 @@ object SleepSensorManager : SensorEventListener {
 
         val hasOuraMfg = scanRecord?.getManufacturerSpecificData(0x02b2) != null
         val hasOuraUuid = uuids.any { it.uuid == OURA_CUSTOM_UUID.uuid || it.toString().contains("98ed0001", ignoreCase = true) }
-        val isOura = hasOuraMfg || hasOuraUuid || rawName.contains("Oura", ignoreCase = true)
-        val isHaley = isOura || rawName.contains("Haley", ignoreCase = true)
 
-        val isRingConnMac = address.equals("F8:79:99:C0:48:28", ignoreCase = true)
-        val isRingConnName = rawName.contains("RingConn", ignoreCase = true) || rawName.contains("Air-4828", ignoreCase = true)
-        val isRingConn = isRingConnMac || isRingConnName
-        val isPaul = isRingConn ||
-                     rawName.contains("Pixel Watch", ignoreCase = true) ||
-                     rawName.contains("Paul", ignoreCase = true) ||
-                     rawName.contains("Forerunner", ignoreCase = true) ||
-                     rawName.contains("Pixel 10", ignoreCase = true)
-
-        if (!isHaley && !isPaul) return
+        val match = BedtimePolicies.identifyParentWearable(address, rawName, hasOuraMfg, hasOuraUuid) ?: return
 
         val now = System.currentTimeMillis()
-        val isBedside = rssi >= -68
-        val proximity = when {
-            rssi >= -68 -> "BEDSIDE"
-            rssi >= -78 -> "IN_ROOM"
-            else -> "NEARBY_HALLWAY"
-        }
+        val proximity = proximityZone.wireValue
+        val debounceMs = proximityZone.debounceMs
         val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
 
-        if (isHaley) {
-            // Debounce Haley logs: 45s for weak hallway bleed, 25s for in-room/bedside
-            val debounceMs = if (proximity == "NEARBY_HALLWAY") 45000L else 25000L
+        if (match.parent == ParentIdentity.HALEY) {
             if (now - lastHaleyBleLogTime > debounceMs) {
                 lastHaleyBleLogTime = now
                 val desc = when (proximity) {
@@ -439,18 +414,16 @@ object SleepSensorManager : SensorEventListener {
                 )
                 logSensorEvent("ParentBleProximity", mapOf(
                     "parent" to "Haley",
-                    "wearable" to "Oura Ring",
+                    "wearable" to match.wearableName,
                     "device_name" to if (rawName.isNotEmpty()) rawName else "Oura Ring 5",
                     "rssi" to rssi,
                     "proximity" to proximity
                 ))
             }
-        } else if (isPaul) {
-            // Debounce Paul logs: 45s for weak hallway bleed, 25s for in-room/bedside
-            val debounceMs = if (proximity == "NEARBY_HALLWAY") 45000L else 25000L
+        } else {
             if (now - lastPaulBleLogTime > debounceMs) {
                 lastPaulBleLogTime = now
-                val wearableName = if (isRingConn) "RingConn" else "Paul Wearable"
+                val wearableName = match.wearableName
                 val desc = when (proximity) {
                     "BEDSIDE" -> "👨 Paul at Bedside ($rssi dBm)"
                     "IN_ROOM" -> "👨 Paul in Room ($rssi dBm)"

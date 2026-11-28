@@ -13,3 +13,6 @@ build/
 *.aab
 *.ap_
 *.dex
+
+__pycache__/
+*.py[cod]
