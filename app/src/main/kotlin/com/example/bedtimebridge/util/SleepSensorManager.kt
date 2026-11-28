@@ -562,12 +562,30 @@ object SleepSensorManager : SensorEventListener {
         }
     }
 
+    private const val PREFS_NAME = "bedtime_bridge_prefs"
+    private const val KEY_TELEMETRY_ENDPOINT_OVERRIDE = "telemetry_endpoint_override"
+
+    fun getTelemetryEndpointOverride(context: Context?): String {
+        val ctx = context ?: appContext ?: return ""
+        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TELEMETRY_ENDPOINT_OVERRIDE, "")
+            ?.trim()
+            ?: ""
+    }
+
+    fun setTelemetryEndpointOverride(context: Context, rawUrl: String?): String {
+        val normalized = BedtimePolicies.normalizeTelemetryEndpoint(rawUrl) ?: ""
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TELEMETRY_ENDPOINT_OVERRIDE, normalized)
+            .apply()
+        return normalized
+    }
+
     private fun pushTelemetryHttp(jsonPayload: String) {
         scope.launch(Dispatchers.IO) {
-            val endpoints = listOf(
-                "https://sherman-batch-eugene-discrete.trycloudflare.com/api/bedtime/telemetry",
-                "http://136.115.41.174:8000/api/bedtime/telemetry"
-            )
+            val overrideUrl = getTelemetryEndpointOverride(appContext)
+            val endpoints = BedtimePolicies.resolveTelemetryEndpoints(overrideUrl)
             for (urlStr in endpoints) {
                 try {
                     val url = java.net.URL(urlStr)

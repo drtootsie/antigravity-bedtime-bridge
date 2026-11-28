@@ -160,6 +160,15 @@ class MainActivity : ComponentActivity() {
                 bedsideFeedbackText = "✓ $parent: $action Logged"
             }
 
+            // Parent telemetry endpoint override dialog state
+            var showEndpointDialog by remember { mutableStateOf(false) }
+            var endpointDraft by remember {
+                mutableStateOf(SleepSensorManager.getTelemetryEndpointOverride(context))
+            }
+            var savedEndpointOverride by remember {
+                mutableStateOf(SleepSensorManager.getTelemetryEndpointOverride(context))
+            }
+
             // Toddler Touch-Lock State (Requires 3-second continuous hold to exit sleep screen)
             var isHoldTouching by remember { mutableStateOf(false) }
             var holdProgress by remember { mutableFloatStateOf(0f) }
@@ -695,6 +704,103 @@ class MainActivity : ComponentActivity() {
                                         color = AmberGlow
                                     )
                                 }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Parent Telemetry Endpoint Settings Pill
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(OledDarkSurface)
+                                    .border(1.dp, OledBorder, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        endpointDraft = SleepSensorManager.getTelemetryEndpointOverride(context)
+                                        showEndpointDialog = true
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (savedEndpointOverride.isNotEmpty()) {
+                                        "⚙️ TELEMETRY OVERRIDE ACTIVE"
+                                    } else {
+                                        "⚙️ TELEMETRY: agy.pepperpancoast.com"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (savedEndpointOverride.isNotEmpty()) MintCalm else TextMutedWarm
+                                )
+                                Text(
+                                    text = "EDIT",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = AmberGlow
+                                )
+                            }
+
+                            if (showEndpointDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showEndpointDialog = false },
+                                    containerColor = OledDarkSurface,
+                                    titleContentColor = TextWarmWhite,
+                                    textContentColor = TextMutedWarm,
+                                    title = {
+                                        Text(
+                                            text = "Telemetry Endpoint Override",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = "Default chain: agy.pepperpancoast.com -> 136.115.41.174:8000. Leave blank for default or paste a temporary tunnel URL.",
+                                                fontSize = 12.sp,
+                                                color = TextMutedWarm
+                                            )
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            OutlinedTextField(
+                                                value = endpointDraft,
+                                                onValueChange = { endpointDraft = it },
+                                                singleLine = true,
+                                                placeholder = { Text("https://agy.pepperpancoast.com", fontSize = 12.sp) },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            onClick = {
+                                                val saved = SleepSensorManager.setTelemetryEndpointOverride(context, endpointDraft)
+                                                savedEndpointOverride = saved
+                                                showEndpointDialog = false
+                                            }
+                                        ) {
+                                            Text("SAVE", color = MintCalm, fontWeight = FontWeight.Bold)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        Row {
+                                            TextButton(
+                                                onClick = {
+                                                    SleepSensorManager.setTelemetryEndpointOverride(context, "")
+                                                    savedEndpointOverride = ""
+                                                    endpointDraft = ""
+                                                    showEndpointDialog = false
+                                                }
+                                            ) {
+                                                Text("RESET", color = AmberGlow)
+                                            }
+                                            TextButton(onClick = { showEndpointDialog = false }) {
+                                                Text("CANCEL", color = TextMutedWarm)
+                                            }
+                                        }
+                                    }
+                                )
                             }
 
                             Spacer(modifier = Modifier.height(12.dp))

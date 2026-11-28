@@ -115,4 +115,33 @@ class BedtimePoliciesTest {
         assertTrue(BedtimePolicies.computeFadeOutVolume(0.22f, 1) >= 0.001f)
         assertEquals(0.001f, BedtimePolicies.computeFadeOutVolume(0.001f, 1), 0.0001f)
     }
+
+    @Test
+    fun telemetryEndpointResolutionPrefersOverrideThenPermanentDomainThenDirectIp() {
+        val defaults = BedtimePolicies.resolveTelemetryEndpoints(null)
+        assertEquals(
+            listOf(
+                "https://agy.pepperpancoast.com/api/bedtime/telemetry",
+                "http://136.115.41.174:8000/api/bedtime/telemetry"
+            ),
+            defaults
+        )
+
+        val withRootHost = BedtimePolicies.resolveTelemetryEndpoints("https://custom.example.com/")
+        assertEquals(
+            listOf(
+                "https://custom.example.com/api/bedtime/telemetry",
+                "https://agy.pepperpancoast.com/api/bedtime/telemetry",
+                "http://136.115.41.174:8000/api/bedtime/telemetry"
+            ),
+            withRootHost
+        )
+
+        val withFullPath = BedtimePolicies.resolveTelemetryEndpoints("https://agy.pepperpancoast.com/api/bedtime/telemetry")
+        assertEquals(2, withFullPath.size)
+        assertEquals("https://agy.pepperpancoast.com/api/bedtime/telemetry", withFullPath[0])
+
+        val withInvalid = BedtimePolicies.resolveTelemetryEndpoints("ftp://invalid.local")
+        assertEquals(defaults, withInvalid)
+    }
 }

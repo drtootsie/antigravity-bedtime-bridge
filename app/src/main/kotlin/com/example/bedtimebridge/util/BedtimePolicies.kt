@@ -28,6 +28,32 @@ object BedtimePolicies {
     const val ULTRA_DIM_BRIGHTNESS = 0.035f
     const val WAKE_BRIGHTNESS = 0.18f
     const val RINGCONN_STATIC_MAC = "F8:79:99:C0:48:28"
+    const val TELEMETRY_PATH = "/api/bedtime/telemetry"
+    const val DEFAULT_PRIMARY_TELEMETRY_URL = "https://agy.pepperpancoast.com/api/bedtime/telemetry"
+    const val DEFAULT_FALLBACK_TELEMETRY_URL = "http://136.115.41.174:8000/api/bedtime/telemetry"
+
+    fun normalizeTelemetryEndpoint(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim()?.trimEnd('/') ?: return null
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.startsWith("https://", ignoreCase = true) &&
+            !trimmed.startsWith("http://", ignoreCase = true)
+        ) {
+            return null
+        }
+        return if (trimmed.endsWith(TELEMETRY_PATH, ignoreCase = true)) {
+            trimmed
+        } else {
+            "$trimmed$TELEMETRY_PATH"
+        }
+    }
+
+    fun resolveTelemetryEndpoints(customOverrideUrl: String? = null): List<String> {
+        val ordered = linkedSetOf<String>()
+        normalizeTelemetryEndpoint(customOverrideUrl)?.let { ordered.add(it) }
+        ordered.add(DEFAULT_PRIMARY_TELEMETRY_URL)
+        ordered.add(DEFAULT_FALLBACK_TELEMETRY_URL)
+        return ordered.toList()
+    }
 
     fun isOkToWake(hour24: Int, minute: Int): Boolean {
         val minuteOfDay = hour24 * 60 + minute
