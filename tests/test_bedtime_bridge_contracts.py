@@ -93,20 +93,24 @@ class TestBedtimeBridgeDomainInvariants(unittest.TestCase):
 
         self.assertIn("OK_TO_WAKE_START_MINUTE = 7 * 60 + 15", policies)
         self.assertIn("DOCK_WINDOW_END_MINUTE = 7 * 60 + 15", policies)
-        self.assertIn("BedtimePolicies.isOkToWake(", main_act)
+        self.assertIn("BedtimePolicies.resolveSleepClockPhase(", main_act)
+        self.assertIn("SleepClockPhase.OK_TO_WAKE", main_act)
         self.assertIn("BedtimePolicies.isDockBedtimeWindow(", dock_rx)
         self.assertIn("val targetMs = 3000L", main_act)
         self.assertIn("7:15 AM", main_act)
 
     def test_oled_zero_blue_light_and_hardware_volume_preservation(self):
+        policies = (KOTLIN_ROOT / "util" / "BedtimePolicies.kt").read_text(encoding="utf-8")
         main_act = (KOTLIN_ROOT / "MainActivity.kt").read_text(encoding="utf-8")
         tonie = (KOTLIN_ROOT / "util" / "TonieStoryEngine.kt").read_text(encoding="utf-8")
         sensor = (KOTLIN_ROOT / "util" / "SleepSensorManager.kt").read_text(encoding="utf-8")
 
         self.assertIn("Color(0xFF000000)", main_act)
-        self.assertIn("0.035f", (KOTLIN_ROOT / "util" / "BedtimePolicies.kt").read_text(encoding="utf-8"))
-        # Hardware STREAM_MUSIC volume must NEVER be forcibly overridden by TonieStoryEngine
-        self.assertNotIn("setStreamVolume", tonie)
+        self.assertIn("0.035f", policies)
+        # Hardware STREAM_MUSIC volume ceiling is disabled (returns null) to preserve user volume
+        self.assertIn("BedtimePolicies.computeMaxNightStreamVolume(", tonie)
+        self.assertIn("fun computeMaxNightStreamVolume(", policies)
+        self.assertIn("): Int? {\n        return null", policies)
         # Parent BLE hardware offload filters remain intact
         self.assertIn("0x02b2", sensor)
         self.assertIn("F8:79:99:C0:48:28", sensor)
@@ -117,8 +121,8 @@ class TestBedtimeBridgeDomainInvariants(unittest.TestCase):
         main_act = (KOTLIN_ROOT / "MainActivity.kt").read_text(encoding="utf-8")
 
         self.assertNotIn("trycloudflare.com", sensor)
+        self.assertIn("https://telemetry.pepperpancoast.com/api/bedtime/telemetry", policies)
         self.assertIn("https://agy.pepperpancoast.com/api/bedtime/telemetry", policies)
-        self.assertIn("http://136.115.41.174:8000/api/bedtime/telemetry", policies)
         self.assertIn("BedtimePolicies.resolveTelemetryEndpoints(", sensor)
         self.assertIn("setTelemetryEndpointOverride", sensor)
         self.assertIn("setTelemetryEndpointOverride", main_act)
