@@ -147,32 +147,23 @@ object BedtimePolicies {
     }
 
     /**
-     * Gentle overnight player gain scaling (without altering hardware STREAM_MUSIC).
-     * Deep night (8:15 PM - 7:14 AM) trims gain to 0.72f (~-2.8 dB) for steady sleep audio.
+     * Story player software gain: always 1.0f so the app never attenuates
+     * user-selected bedtime story volume overnight.
      */
-    fun computeStoryPlayerGain(hour24: Int, minute: Int): Float {
-        val minuteOfDay = hour24 * 60 + minute
-        val deepNightStart = 20 * 60 + 15 // 8:15 PM
-        return if (minuteOfDay >= deepNightStart || minuteOfDay < OK_TO_WAKE_START_MINUTE) {
-            0.72f
-        } else {
-            1.0f
-        }
+    fun computeStoryPlayerGain(@Suppress("UNUSED_PARAMETER") hour24: Int, @Suppress("UNUSED_PARAMETER") minute: Int): Float {
+        return 1.0f
     }
 
     /**
-     * Nighttime hardware STREAM_MUSIC volume ceiling (8:15 PM - 7:14 AM).
-     * Never boosts volume upward; only caps accidental volume-rocker spikes above 45%.
+     * Nighttime hardware STREAM_MUSIC volume ceiling: disabled (null) so the app
+     * preserves the user's chosen hardware media volume across tracks and overnight.
      */
-    fun computeMaxNightStreamVolume(maxVolume: Int, hour24: Int, minute: Int): Int? {
-        if (maxVolume <= 0) return null
-        val minuteOfDay = hour24 * 60 + minute
-        val deepNightStart = 20 * 60 + 15 // 8:15 PM
-        return if (minuteOfDay >= deepNightStart || minuteOfDay < OK_TO_WAKE_START_MINUTE) {
-            (maxVolume * 0.45f).toInt().coerceAtLeast(1)
-        } else {
-            null
-        }
+    fun computeMaxNightStreamVolume(
+        @Suppress("UNUSED_PARAMETER") maxVolume: Int,
+        @Suppress("UNUSED_PARAMETER") hour24: Int,
+        @Suppress("UNUSED_PARAMETER") minute: Int
+    ): Int? {
+        return null
     }
 
     fun identifyParentWearable(

@@ -78,9 +78,9 @@ class BedtimePoliciesTest {
         assertEquals(25000L, BleProximityZone.IN_ROOM.debounceMs)
 
         assertEquals(1.0f, BedtimePolicies.computeStoryPlayerGain(19, 30), 0.0001f)
-        assertEquals(0.72f, BedtimePolicies.computeStoryPlayerGain(20, 15), 0.0001f)
-        assertEquals(0.72f, BedtimePolicies.computeStoryPlayerGain(2, 0), 0.0001f)
-        assertEquals(0.72f, BedtimePolicies.computeStoryPlayerGain(7, 14), 0.0001f)
+        assertEquals(1.0f, BedtimePolicies.computeStoryPlayerGain(20, 15), 0.0001f)
+        assertEquals(1.0f, BedtimePolicies.computeStoryPlayerGain(2, 0), 0.0001f)
+        assertEquals(1.0f, BedtimePolicies.computeStoryPlayerGain(7, 14), 0.0001f)
         assertEquals(1.0f, BedtimePolicies.computeStoryPlayerGain(7, 15), 0.0001f)
 
         val haleyMfg = BedtimePolicies.identifyParentWearable("AA:BB:CC:DD:EE:FF", "", hasOuraMfg = true, hasOuraUuid = false)
@@ -176,10 +176,10 @@ class BedtimePoliciesTest {
     }
 
     @Test
-    fun maxNightStreamVolumeCapsOnlyDuringOvernightHours() {
-        assertEquals(11, BedtimePolicies.computeMaxNightStreamVolume(25, 20, 15))
-        assertEquals(11, BedtimePolicies.computeMaxNightStreamVolume(25, 5, 30))
-        assertEquals(11, BedtimePolicies.computeMaxNightStreamVolume(25, 7, 14))
+    fun maxNightStreamVolumePreservesUserVolumeAtAllHours() {
+        assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 20, 15))
+        assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 5, 30))
+        assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 7, 14))
         assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 7, 15))
         assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 19, 30))
     }
