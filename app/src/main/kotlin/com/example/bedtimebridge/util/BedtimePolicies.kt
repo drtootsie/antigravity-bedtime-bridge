@@ -29,6 +29,13 @@ enum class SleepClockPhase {
     OK_TO_WAKE
 }
 
+data class TelemetryDeliveryStatus(
+    val consecutiveFailures: Int = 0,
+    val totalFailures: Int = 0,
+    val lastError: String? = null,
+    val isAlertActive: Boolean = false
+)
+
 /**
  * Pure, JVM-testable bedtime domain policies shared across MainActivity,
  * BedtimeDockReceiver, SleepSensorManager, TonieStoryEngine, and CircadianSoundEngine.
@@ -46,6 +53,30 @@ object BedtimePolicies {
     const val TELEMETRY_PATH = "/api/bedtime/telemetry"
     const val DEFAULT_PRIMARY_TELEMETRY_URL = "https://telemetry.pepperpancoast.com/api/bedtime/telemetry"
     const val DEFAULT_FALLBACK_TELEMETRY_URL = "https://agy.pepperpancoast.com/api/bedtime/telemetry"
+    const val TELEMETRY_FAILURE_ALERT_THRESHOLD = 3
+
+    fun recordTelemetrySuccess(current: TelemetryDeliveryStatus): TelemetryDeliveryStatus {
+        return current.copy(
+            consecutiveFailures = 0,
+            lastError = null,
+            isAlertActive = false
+        )
+    }
+
+    fun recordTelemetryFailure(
+        current: TelemetryDeliveryStatus,
+        error: String,
+        alertThreshold: Int = TELEMETRY_FAILURE_ALERT_THRESHOLD
+    ): TelemetryDeliveryStatus {
+        val nextConsecutive = current.consecutiveFailures + 1
+        val normalizedError = error.trim().ifEmpty { "Unknown telemetry delivery error" }
+        return TelemetryDeliveryStatus(
+            consecutiveFailures = nextConsecutive,
+            totalFailures = current.totalFailures + 1,
+            lastError = normalizedError,
+            isAlertActive = nextConsecutive >= alertThreshold.coerceAtLeast(1)
+        )
+    }
 
     fun normalizeTelemetryEndpoint(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim()?.trimEnd('/') ?: return null

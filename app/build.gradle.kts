@@ -20,8 +20,8 @@ android {
     applicationId = "com.example.bedtimebridge"
     minSdk = 26
     targetSdk = 36
-    versionCode = 46
-    versionName = "3.16"
+    versionCode = 47
+    versionName = "3.17"
     buildConfigField("String", "TELEMETRY_HMAC_SECRET", "\"$telemetryHmacSecret\"")
     buildConfigField("String", "TELEMETRY_MTLS_PASSWORD", "\"$telemetryMtlsPassword\"")
   }
