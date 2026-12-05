@@ -44,8 +44,8 @@ object BedtimePolicies {
     const val RINGCONN_STATIC_MAC = "F8:79:99:C0:48:28"
     const val BLE_EXIT_TIMEOUT_MS = 60_000L
     const val TELEMETRY_PATH = "/api/bedtime/telemetry"
-    const val DEFAULT_PRIMARY_TELEMETRY_URL = "https://agy.pepperpancoast.com/api/bedtime/telemetry"
-    const val DEFAULT_FALLBACK_TELEMETRY_URL = "http://136.115.41.174:8000/api/bedtime/telemetry"
+    const val DEFAULT_PRIMARY_TELEMETRY_URL = "https://telemetry.pepperpancoast.com/api/bedtime/telemetry"
+    const val DEFAULT_FALLBACK_TELEMETRY_URL = "https://agy.pepperpancoast.com/api/bedtime/telemetry"
 
     fun normalizeTelemetryEndpoint(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim()?.trimEnd('/') ?: return null
@@ -221,5 +221,31 @@ object BedtimePolicies {
         } else {
             startingVolume
         }
+    }
+
+    fun computeHmacSha256Hex(secret: String, message: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        val keySpec = javax.crypto.spec.SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256")
+        mac.init(keySpec)
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    fun buildSignedTelemetryHeaders(
+        secret: String,
+        timestampSec: Long,
+        nonce: String,
+        body: String,
+        deviceId: String = "theo-pixel7a"
+    ): Map<String, String> {
+        if (secret.isBlank()) return emptyMap()
+        val tsStr = timestampSec.toString()
+        val sig = computeHmacSha256Hex(secret, "$tsStr.$nonce.$body")
+        return mapOf(
+            "X-AGY-Device" to deviceId,
+            "X-AGY-Timestamp" to tsStr,
+            "X-AGY-Nonce" to nonce,
+            "X-AGY-Signature" to sig
+        )
     }
 }

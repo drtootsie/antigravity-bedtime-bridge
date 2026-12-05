@@ -16,3 +16,7 @@ build/
 
 __pycache__/
 *.py[cod]
+*.p12
+*.pem
+*.key
+*.crt

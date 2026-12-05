@@ -127,8 +127,8 @@ class BedtimePoliciesTest {
         val defaults = BedtimePolicies.resolveTelemetryEndpoints(null)
         assertEquals(
             listOf(
-                "https://agy.pepperpancoast.com/api/bedtime/telemetry",
-                "http://136.115.41.174:8000/api/bedtime/telemetry"
+                "https://telemetry.pepperpancoast.com/api/bedtime/telemetry",
+                "https://agy.pepperpancoast.com/api/bedtime/telemetry"
             ),
             defaults
         )
@@ -137,15 +137,15 @@ class BedtimePoliciesTest {
         assertEquals(
             listOf(
                 "https://custom.example.com/api/bedtime/telemetry",
-                "https://agy.pepperpancoast.com/api/bedtime/telemetry",
-                "http://136.115.41.174:8000/api/bedtime/telemetry"
+                "https://telemetry.pepperpancoast.com/api/bedtime/telemetry",
+                "https://agy.pepperpancoast.com/api/bedtime/telemetry"
             ),
             withRootHost
         )
 
-        val withFullPath = BedtimePolicies.resolveTelemetryEndpoints("https://agy.pepperpancoast.com/api/bedtime/telemetry")
+        val withFullPath = BedtimePolicies.resolveTelemetryEndpoints("https://telemetry.pepperpancoast.com/api/bedtime/telemetry")
         assertEquals(2, withFullPath.size)
-        assertEquals("https://agy.pepperpancoast.com/api/bedtime/telemetry", withFullPath[0])
+        assertEquals("https://telemetry.pepperpancoast.com/api/bedtime/telemetry", withFullPath[0])
 
         val withInvalid = BedtimePolicies.resolveTelemetryEndpoints("ftp://invalid.local")
         assertEquals(defaults, withInvalid)
@@ -195,5 +195,26 @@ class BedtimePoliciesTest {
         )
         assertEquals(null, BedtimePolicies.evaluateBleVisitExit(visit, 150_999L))
         assertEquals(90L, BedtimePolicies.evaluateBleVisitExit(visit, 151_000L))
+    }
+
+    @Test
+    fun hmacSha256SigningProducesExpectedHeadersAndDigest() {
+        val secret = "test-secret"
+        val headers = BedtimePolicies.buildSignedTelemetryHeaders(
+            secret = secret,
+            timestampSec = 1700000000L,
+            nonce = "nonce-12345678",
+            body = "{\"event\":\"BedMotion\"}"
+        )
+        assertEquals("theo-pixel7a", headers["X-AGY-Device"])
+        assertEquals("1700000000", headers["X-AGY-Timestamp"])
+        assertEquals("nonce-12345678", headers["X-AGY-Nonce"])
+        val sig = headers["X-AGY-Signature"] ?: ""
+        assertEquals(64, sig.length)
+        assertEquals(
+            BedtimePolicies.computeHmacSha256Hex(secret, "1700000000.nonce-12345678.{\"event\":\"BedMotion\"}"),
+            sig
+        )
+        assertTrue(BedtimePolicies.buildSignedTelemetryHeaders("", 1700000000L, "nonce-12345678", "{}").isEmpty())
     }
 }

@@ -1,8 +1,17 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val localProps = Properties().apply {
+  val f = rootProject.file("local.properties")
+  if (f.exists()) f.inputStream().use { load(it) }
+}
+val telemetryHmacSecret = localProps.getProperty("bedtime.telemetry.hmac.secret", "")
+val telemetryMtlsPassword = localProps.getProperty("bedtime.telemetry.mtls.password", "")
 
 android {
   namespace = "com.example.bedtimebridge"
@@ -11,8 +20,10 @@ android {
     applicationId = "com.example.bedtimebridge"
     minSdk = 26
     targetSdk = 36
-    versionCode = 44
-    versionName = "3.14"
+    versionCode = 46
+    versionName = "3.16"
+    buildConfigField("String", "TELEMETRY_HMAC_SECRET", "\"$telemetryHmacSecret\"")
+    buildConfigField("String", "TELEMETRY_MTLS_PASSWORD", "\"$telemetryMtlsPassword\"")
   }
 
   buildTypes {
@@ -28,7 +39,7 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
 
