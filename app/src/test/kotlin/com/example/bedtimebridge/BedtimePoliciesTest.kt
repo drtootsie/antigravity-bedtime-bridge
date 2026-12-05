@@ -212,9 +212,32 @@ class BedtimePoliciesTest {
         val sig = headers["X-AGY-Signature"] ?: ""
         assertEquals(64, sig.length)
         assertEquals(
-            BedtimePolicies.computeHmacSha256Hex(secret, "1700000000.nonce-12345678.{\"event\":\"BedMotion\"}"),
+            "6a30f556c8df5bc63f9ba4aa677414a3654ad1cd77d435e7508b58013b196639",
             sig
         )
         assertTrue(BedtimePolicies.buildSignedTelemetryHeaders("", 1700000000L, "nonce-12345678", "{}").isEmpty())
+    }
+
+    @Test
+    fun hmacSha256SigningMatchesDeterministicCrossRepoVectorAndGeneratesUuidNonce() {
+        val headers = BedtimePolicies.buildSignedTelemetryHeaders(
+            secret = "  bedtime-bridge-parity-key-2026  ",
+            timestampSec = 1765000000L,
+            nonce = "11111111-2222-4333-8444-555555555555",
+            body = "{\"event\":\"CrySpike\",\"db\":61.5}"
+        )
+        assertEquals(
+            "b025fadb9190b7b38fa5172789dc9f3d7a4f06e1f4b8e381add2e2b7277a4612",
+            headers["X-AGY-Signature"]
+        )
+
+        val autoHeaders = BedtimePolicies.buildSignedTelemetryHeaders(
+            secret = "bedtime-bridge-parity-key-2026",
+            body = "{}"
+        )
+        val generatedNonce = autoHeaders["X-AGY-Nonce"]
+        assertNotNull(generatedNonce)
+        assertEquals(generatedNonce, java.util.UUID.fromString(generatedNonce).toString())
+        assertTrue(BedtimePolicies.buildSignedTelemetryHeaders("   ", body = "{}").isEmpty())
     }
 }
