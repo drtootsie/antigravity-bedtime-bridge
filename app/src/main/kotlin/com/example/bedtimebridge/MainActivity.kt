@@ -164,13 +164,19 @@ class MainActivity : ComponentActivity() {
                 bedsideFeedbackText = "✓ $parent: $action Logged"
             }
 
-            // Parent telemetry endpoint override dialog state
+            // Parent telemetry endpoint & HMAC secret dialog state
             var showEndpointDialog by remember { mutableStateOf(false) }
             var endpointDraft by remember {
                 mutableStateOf(SleepSensorManager.getTelemetryEndpointOverride(context))
             }
             var savedEndpointOverride by remember {
                 mutableStateOf(SleepSensorManager.getTelemetryEndpointOverride(context))
+            }
+            var secretDraft by remember {
+                mutableStateOf(SleepSensorManager.getCustomTelemetrySigningSecret(context))
+            }
+            var hasSavedSecret by remember {
+                mutableStateOf(SleepSensorManager.getTelemetrySigningSecret(context).isNotEmpty())
             }
 
             // Toddler Touch-Lock State (Requires 3-second continuous hold to exit sleep screen)
@@ -768,6 +774,7 @@ class MainActivity : ComponentActivity() {
                                     .border(1.dp, OledBorder, RoundedCornerShape(12.dp))
                                     .clickable {
                                         endpointDraft = SleepSensorManager.getTelemetryEndpointOverride(context)
+                                        secretDraft = SleepSensorManager.getCustomTelemetrySigningSecret(context)
                                         showEndpointDialog = true
                                     }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -777,6 +784,8 @@ class MainActivity : ComponentActivity() {
                                 Text(
                                     text = if (savedEndpointOverride.isNotEmpty()) {
                                         "⚙️ TELEMETRY OVERRIDE ACTIVE"
+                                    } else if (hasSavedSecret) {
+                                        "⚙️ TELEMETRY: telemetry.pepperpancoast.com (HMAC+mTLS)"
                                     } else {
                                         "⚙️ TELEMETRY: telemetry.pepperpancoast.com (mTLS)"
                                     },
@@ -801,7 +810,7 @@ class MainActivity : ComponentActivity() {
                                     textContentColor = TextMutedWarm,
                                     title = {
                                         Text(
-                                            text = "Telemetry Endpoint Override",
+                                            text = "Telemetry Settings",
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -809,7 +818,7 @@ class MainActivity : ComponentActivity() {
                                     text = {
                                         Column {
                                             Text(
-                                                text = "Default chain: agy.pepperpancoast.com -> 136.115.41.174:8000. Leave blank for default or paste a temporary tunnel URL.",
+                                                text = "Default chain: telemetry.pepperpancoast.com -> agy.pepperpancoast.com. Leave blank for default or paste a temporary tunnel URL.",
                                                 fontSize = 12.sp,
                                                 color = TextMutedWarm
                                             )
@@ -818,7 +827,22 @@ class MainActivity : ComponentActivity() {
                                                 value = endpointDraft,
                                                 onValueChange = { endpointDraft = it },
                                                 singleLine = true,
-                                                placeholder = { Text("https://agy.pepperpancoast.com", fontSize = 12.sp) },
+                                                placeholder = { Text("https://telemetry.pepperpancoast.com", fontSize = 12.sp) },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Text(
+                                                text = "HMAC-SHA256 Signing Secret (stored in SharedPreferences)",
+                                                fontSize = 12.sp,
+                                                color = TextMutedWarm
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            OutlinedTextField(
+                                                value = secretDraft,
+                                                onValueChange = { secretDraft = it },
+                                                singleLine = true,
+                                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                                placeholder = { Text("Leave blank for BuildConfig default", fontSize = 12.sp) },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
@@ -827,7 +851,9 @@ class MainActivity : ComponentActivity() {
                                         TextButton(
                                             onClick = {
                                                 val saved = SleepSensorManager.setTelemetryEndpointOverride(context, endpointDraft)
+                                                SleepSensorManager.setTelemetrySigningSecret(context, secretDraft)
                                                 savedEndpointOverride = saved
+                                                hasSavedSecret = SleepSensorManager.getTelemetrySigningSecret(context).isNotEmpty()
                                                 showEndpointDialog = false
                                             }
                                         ) {
@@ -839,8 +865,11 @@ class MainActivity : ComponentActivity() {
                                             TextButton(
                                                 onClick = {
                                                     SleepSensorManager.setTelemetryEndpointOverride(context, "")
+                                                    SleepSensorManager.setTelemetrySigningSecret(context, "")
                                                     savedEndpointOverride = ""
                                                     endpointDraft = ""
+                                                    secretDraft = ""
+                                                    hasSavedSecret = SleepSensorManager.getTelemetrySigningSecret(context).isNotEmpty()
                                                     showEndpointDialog = false
                                                 }
                                             ) {
