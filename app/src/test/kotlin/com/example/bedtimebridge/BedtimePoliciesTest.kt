@@ -3,6 +3,7 @@ package com.example.bedtimebridge
 import com.example.bedtimebridge.util.BedtimePolicies
 import com.example.bedtimebridge.util.BleProximityZone
 import com.example.bedtimebridge.util.ParentIdentity
+import com.example.bedtimebridge.util.TelemetryDeliveryStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -239,5 +240,37 @@ class BedtimePoliciesTest {
         assertNotNull(generatedNonce)
         assertEquals(generatedNonce, java.util.UUID.fromString(generatedNonce).toString())
         assertTrue(BedtimePolicies.buildSignedTelemetryHeaders("   ", body = "{}").isEmpty())
+    }
+
+    @Test
+    fun telemetryDeliveryTrackingTriggersAlertAtThresholdAndResetsOnSuccess() {
+        var status = TelemetryDeliveryStatus()
+        assertFalse(status.isAlertActive)
+        assertEquals(0, status.consecutiveFailures)
+        assertEquals(0, status.totalFailures)
+        assertNull(status.lastError)
+
+        status = BedtimePolicies.recordTelemetryFailure(status, "  HTTP 502 from primary  ")
+        assertEquals(1, status.consecutiveFailures)
+        assertEquals(1, status.totalFailures)
+        assertEquals("HTTP 502 from primary", status.lastError)
+        assertFalse(status.isAlertActive)
+
+        status = BedtimePolicies.recordTelemetryFailure(status, "SocketTimeoutException: timeout")
+        assertEquals(2, status.consecutiveFailures)
+        assertEquals(2, status.totalFailures)
+        assertFalse(status.isAlertActive)
+
+        status = BedtimePolicies.recordTelemetryFailure(status, "   ")
+        assertEquals(3, status.consecutiveFailures)
+        assertEquals(3, status.totalFailures)
+        assertEquals("Unknown telemetry delivery error", status.lastError)
+        assertTrue(status.isAlertActive)
+
+        status = BedtimePolicies.recordTelemetrySuccess(status)
+        assertEquals(0, status.consecutiveFailures)
+        assertEquals(3, status.totalFailures)
+        assertNull(status.lastError)
+        assertFalse(status.isAlertActive)
     }
 }
