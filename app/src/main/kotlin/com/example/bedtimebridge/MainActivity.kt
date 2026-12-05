@@ -782,7 +782,9 @@ class MainActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (savedEndpointOverride.isNotEmpty()) {
+                                    text = if (sensorData.isTelemetryAlertActive) {
+                                        "⚠️ TELEMETRY ALERT (${sensorData.telemetryConsecutiveFailures}x FAIL)"
+                                    } else if (savedEndpointOverride.isNotEmpty()) {
                                         "⚙️ TELEMETRY OVERRIDE ACTIVE"
                                     } else if (hasSavedSecret) {
                                         "⚙️ TELEMETRY: telemetry.pepperpancoast.com (HMAC+mTLS)"
@@ -791,7 +793,11 @@ class MainActivity : ComponentActivity() {
                                     },
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    color = if (savedEndpointOverride.isNotEmpty()) MintCalm else TextMutedWarm
+                                    color = when {
+                                        sensorData.isTelemetryAlertActive -> AmberGlow
+                                        savedEndpointOverride.isNotEmpty() -> MintCalm
+                                        else -> TextMutedWarm
+                                    }
                                 )
                                 Text(
                                     text = "EDIT",
@@ -845,6 +851,16 @@ class MainActivity : ComponentActivity() {
                                                 placeholder = { Text("Leave blank for BuildConfig default", fontSize = 12.sp) },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
+                                            if (sensorData.telemetryTotalFailures > 0) {
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Text(
+                                                    text = "Delivery failures: ${sensorData.telemetryConsecutiveFailures} consecutive / ${sensorData.telemetryTotalFailures} total" +
+                                                        (sensorData.telemetryLastError?.let { "\nLast error: $it" } ?: ""),
+                                                    fontSize = 11.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    color = if (sensorData.isTelemetryAlertActive) AmberGlow else TextMutedWarm
+                                                )
+                                            }
                                         }
                                     },
                                     confirmButton = {
