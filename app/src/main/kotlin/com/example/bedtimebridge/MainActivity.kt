@@ -778,7 +778,7 @@ class MainActivity : ComponentActivity() {
                                     text = if (savedEndpointOverride.isNotEmpty()) {
                                         "⚙️ TELEMETRY OVERRIDE ACTIVE"
                                     } else {
-                                        "⚙️ TELEMETRY: agy.pepperpancoast.com"
+                                        "⚙️ TELEMETRY: telemetry.pepperpancoast.com (mTLS)"
                                     },
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,

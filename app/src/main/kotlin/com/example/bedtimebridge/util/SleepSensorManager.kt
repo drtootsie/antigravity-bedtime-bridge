@@ -615,16 +615,53 @@ object SleepSensorManager : SensorEventListener {
         return normalized
     }
 
+    @Volatile
+    private var cachedMtlsSocketFactory: javax.net.ssl.SSLSocketFactory? = null
+
+    private fun getMtlsSocketFactory(): javax.net.ssl.SSLSocketFactory? {
+        cachedMtlsSocketFactory?.let { return it }
+        val ctx = appContext ?: return null
+        val pass = com.example.bedtimebridge.BuildConfig.TELEMETRY_MTLS_PASSWORD
+        if (pass.isBlank()) return null
+        return try {
+            val resId = ctx.resources.getIdentifier("bedtime_client", "raw", ctx.packageName)
+            if (resId == 0) return null
+            val keyStore = java.security.KeyStore.getInstance("PKCS12")
+            ctx.resources.openRawResource(resId).use { input ->
+                keyStore.load(input, pass.toCharArray())
+            }
+            val kmf = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm())
+            kmf.init(keyStore, pass.toCharArray())
+            val sslCtx = javax.net.ssl.SSLContext.getInstance("TLS")
+            sslCtx.init(kmf.keyManagers, null, null)
+            sslCtx.socketFactory.also { cachedMtlsSocketFactory = it }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to initialize mTLS client certificate: ${e.message}")
+            null
+        }
+    }
+
     private fun postPayloadToEndpoints(jsonPayload: String, endpoints: List<String>): Boolean {
         for (urlStr in endpoints) {
             try {
                 val url = java.net.URL(urlStr)
+                val timestampSec = System.currentTimeMillis() / 1000L
+                val nonce = java.util.UUID.randomUUID().toString()
+                val signedHeaders = BedtimePolicies.buildSignedTelemetryHeaders(
+                    secret = com.example.bedtimebridge.BuildConfig.TELEMETRY_HMAC_SECRET,
+                    timestampSec = timestampSec,
+                    nonce = nonce,
+                    body = jsonPayload
+                )
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    if (this is javax.net.ssl.HttpsURLConnection) {
+                        getMtlsSocketFactory()?.let { sslSocketFactory = it }
+                    }
                     requestMethod = "POST"
                     connectTimeout = 3000
                     readTimeout = 3000
                     setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("x-agy-key", "pancoast-agy-2026")
+                    signedHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                     doOutput = true
                 }
                 conn.outputStream.use { os ->
