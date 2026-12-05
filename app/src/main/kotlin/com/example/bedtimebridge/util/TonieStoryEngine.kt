@@ -141,7 +141,6 @@ object TonieStoryEngine {
                 setDataSource(context, Uri.fromFile(track.file))
                 prepare()
                 setVolume(0.05f, 0.05f)
-                attachSoftLimiter(audioSessionId)
                 start()
             }
 
