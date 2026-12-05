@@ -183,4 +183,17 @@ class BedtimePoliciesTest {
         assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 7, 15))
         assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 19, 30))
     }
+
+    @Test
+    fun bleVisitExitComputesDwellDurationAfterTimeout() {
+        val visit = com.example.bedtimebridge.util.BleVisitState(
+            parent = ParentIdentity.PAUL,
+            wearableName = "RingConn",
+            zone = BleProximityZone.BEDSIDE,
+            enteredAtMs = 1_000L,
+            lastSeenMs = 91_000L
+        )
+        assertEquals(null, BedtimePolicies.evaluateBleVisitExit(visit, 150_999L))
+        assertEquals(90L, BedtimePolicies.evaluateBleVisitExit(visit, 151_000L))
+    }
 }

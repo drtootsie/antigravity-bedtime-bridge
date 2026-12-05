@@ -15,6 +15,14 @@ data class WearableMatch(
     val wearableName: String
 )
 
+data class BleVisitState(
+    val parent: ParentIdentity,
+    val wearableName: String,
+    val zone: BleProximityZone,
+    val enteredAtMs: Long,
+    val lastSeenMs: Long
+)
+
 enum class SleepClockPhase {
     NIGHT_SLEEP,
     DAWN_BRIDGE,
@@ -34,6 +42,7 @@ object BedtimePolicies {
     const val ULTRA_DIM_BRIGHTNESS = 0.035f
     const val WAKE_BRIGHTNESS = 0.18f
     const val RINGCONN_STATIC_MAC = "F8:79:99:C0:48:28"
+    const val BLE_EXIT_TIMEOUT_MS = 60_000L
     const val TELEMETRY_PATH = "/api/bedtime/telemetry"
     const val DEFAULT_PRIMARY_TELEMETRY_URL = "https://agy.pepperpancoast.com/api/bedtime/telemetry"
     const val DEFAULT_FALLBACK_TELEMETRY_URL = "http://136.115.41.174:8000/api/bedtime/telemetry"
@@ -121,6 +130,20 @@ object BedtimePolicies {
             rssi >= -68 -> BleProximityZone.BEDSIDE
             else -> BleProximityZone.IN_ROOM
         }
+    }
+
+    /**
+     * Returns visit duration in seconds once a parent's wearable has been absent
+     * for at least [timeoutMs], or null if they are still present.
+     */
+    fun evaluateBleVisitExit(
+        visit: BleVisitState?,
+        nowMs: Long,
+        timeoutMs: Long = BLE_EXIT_TIMEOUT_MS
+    ): Long? {
+        if (visit == null) return null
+        if (nowMs - visit.lastSeenMs < timeoutMs) return null
+        return ((visit.lastSeenMs - visit.enteredAtMs).coerceAtLeast(0L) / 1000L)
     }
 
     /**

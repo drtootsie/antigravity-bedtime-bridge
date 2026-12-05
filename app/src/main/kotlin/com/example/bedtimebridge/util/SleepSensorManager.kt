@@ -75,8 +75,8 @@ object SleepSensorManager : SensorEventListener {
     private var bleScanner: BluetoothLeScanner? = null
     private var scanCallback: ScanCallback? = null
     private var isBleScanning = false
-    private var lastHaleyBleLogTime: Long = 0L
-    private var lastPaulBleLogTime: Long = 0L
+    private val lastBleLogTime = java.util.concurrent.ConcurrentHashMap<ParentIdentity, Long>()
+    private val activeBleVisits = java.util.concurrent.ConcurrentHashMap<ParentIdentity, BleVisitState>()
     private val OURA_SERVICE_UUID = ParcelUuid.fromString("0000fee7-0000-1000-8000-00805f9b34fb")
     private val OURA_CUSTOM_UUID = ParcelUuid.fromString("98ed0001-a541-11e4-b6a0-0002a5d5c51b")
 
@@ -89,6 +89,10 @@ object SleepSensorManager : SensorEventListener {
 
     private var latestAccelMagnitude: Float = 9.81f
     private var lastMotionLogTime: Long = 0L
+
+    @Volatile private var consecutiveQuietCycles: Int = 0
+    @Volatile private var windowMaxDb: Float = 0.0f
+    @Volatile private var windowMotionCount: Int = 0
 
     private var appContext: Context? = null
 
@@ -144,13 +148,16 @@ object SleepSensorManager : SensorEventListener {
                 val deltaDb = db - rollingBaselineDb
                 val isSpike = BedtimePolicies.evaluateAcousticSpike(db, rollingBaselineDb)
                 val isLightSpike = latestLux >= 2.5f
+                if (db > windowMaxDb) windowMaxDb = db
 
                 val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
                 var eventDesc = _sensorData.value.lastEventDescription
                 var eventTime = _sensorData.value.lastEventTime
 
                 if (isSpike) {
+                    consecutiveQuietCycles = 0
                     val level = BedtimePolicies.classifyAcousticLevel(db, deltaDb)
+                    val tonieState = TonieStoryEngine.playbackState.value
                     eventDesc = when {
                         db >= 62.0f -> "Crying / Call-Out (${db.toInt()} dB)"
                         isStoryPlaying -> "Audio Spike / Call-Out (+${deltaDb.toInt()} dB)"
@@ -163,9 +170,15 @@ object SleepSensorManager : SensorEventListener {
                         "delta_db" to deltaDb,
                         "lux" to latestLux,
                         "story_playing" to isStoryPlaying,
+                        "track" to tonieState.currentTrackTitle,
+                        "position_sec" to tonieState.currentPositionSeconds,
                         "level" to level
                     ))
+                } else {
+                    consecutiveQuietCycles++
                 }
+
+                checkBleVisitExits(System.currentTimeMillis())
 
                 _sensorData.value = _sensorData.value.copy(
                     currentDb = db,
@@ -181,10 +194,15 @@ object SleepSensorManager : SensorEventListener {
                     logSensorEvent("PeriodicTelemetry", mapOf(
                         "avg_db" to rollingBaselineDb,
                         "current_db" to db,
+                        "window_max_db" to windowMaxDb,
+                        "quiet_minutes" to (consecutiveQuietCycles * 10) / 60,
+                        "motion_events" to windowMotionCount,
                         "lux" to latestLux,
                         "story_playing" to isStoryPlaying,
                         "ble_scanning" to isBleScanning
                     ))
+                    windowMaxDb = 0.0f
+                    windowMotionCount = 0
                 }
 
                 delay(10000L) // 10-second sampling cycle
@@ -296,6 +314,8 @@ object SleepSensorManager : SensorEventListener {
                 // to eliminate false positives from ambient nightstand vibrations or pickup chatter
                 if (delta >= 3.0f && (now - lastMotionLogTime) > 60000L) {
                     lastMotionLogTime = now
+                    consecutiveQuietCycles = 0
+                    windowMotionCount++
                     val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
                     _sensorData.value = _sensorData.value.copy(
                         isMotionDetected = true,
@@ -396,51 +416,55 @@ object SleepSensorManager : SensorEventListener {
         val match = BedtimePolicies.identifyParentWearable(address, rawName, hasOuraMfg, hasOuraUuid) ?: return
 
         val now = System.currentTimeMillis()
+        val existingVisit = activeBleVisits[match.parent]
+        val mergedZone = if (existingVisit?.zone == BleProximityZone.BEDSIDE) BleProximityZone.BEDSIDE else proximityZone
+        activeBleVisits[match.parent] = BleVisitState(
+            parent = match.parent,
+            wearableName = match.wearableName,
+            zone = mergedZone,
+            enteredAtMs = existingVisit?.enteredAtMs ?: now,
+            lastSeenMs = now
+        )
+
         val proximity = proximityZone.wireValue
         val debounceMs = proximityZone.debounceMs
-        val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        val lastLogged = lastBleLogTime[match.parent] ?: 0L
+        if (now - lastLogged > debounceMs) {
+            lastBleLogTime[match.parent] = now
+            val parentLabel = if (match.parent == ParentIdentity.HALEY) "Haley" else "Paul"
+            val icon = if (match.parent == ParentIdentity.HALEY) "👩" else "👨"
+            val defaultName = if (match.parent == ParentIdentity.HALEY) "Oura Ring 5" else "RingConn Gen2 Air-4828"
+            val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+            val desc = when (proximity) {
+                "BEDSIDE" -> "$icon $parentLabel at Bedside ($rssi dBm)"
+                else -> "$icon $parentLabel in Room ($rssi dBm)"
+            }
+            _sensorData.value = _sensorData.value.copy(
+                lastParentDetected = "$parentLabel (${match.wearableName})",
+                lastEventDescription = desc,
+                lastEventTime = timeStr
+            )
+            logSensorEvent("ParentBleProximity", mapOf(
+                "parent" to parentLabel,
+                "wearable" to match.wearableName,
+                "device_name" to if (rawName.isNotEmpty()) rawName else defaultName,
+                "rssi" to rssi,
+                "proximity" to proximity
+            ))
+        }
+    }
 
-        if (match.parent == ParentIdentity.HALEY) {
-            if (now - lastHaleyBleLogTime > debounceMs) {
-                lastHaleyBleLogTime = now
-                val desc = when (proximity) {
-                    "BEDSIDE" -> "👩 Haley at Bedside ($rssi dBm)"
-                    else -> "👩 Haley in Room ($rssi dBm)"
-                }
-                _sensorData.value = _sensorData.value.copy(
-                    lastParentDetected = "Haley (Oura Ring)",
-                    lastEventDescription = desc,
-                    lastEventTime = timeStr
-                )
-                logSensorEvent("ParentBleProximity", mapOf(
-                    "parent" to "Haley",
-                    "wearable" to match.wearableName,
-                    "device_name" to if (rawName.isNotEmpty()) rawName else "Oura Ring 5",
-                    "rssi" to rssi,
-                    "proximity" to proximity
-                ))
-            }
-        } else {
-            if (now - lastPaulBleLogTime > debounceMs) {
-                lastPaulBleLogTime = now
-                val wearableName = match.wearableName
-                val desc = when (proximity) {
-                    "BEDSIDE" -> "👨 Paul at Bedside ($rssi dBm)"
-                    else -> "👨 Paul in Room ($rssi dBm)"
-                }
-                _sensorData.value = _sensorData.value.copy(
-                    lastParentDetected = "Paul ($wearableName)",
-                    lastEventDescription = desc,
-                    lastEventTime = timeStr
-                )
-                logSensorEvent("ParentBleProximity", mapOf(
-                    "parent" to "Paul",
-                    "wearable" to wearableName,
-                    "device_name" to if (rawName.isNotEmpty()) rawName else "RingConn Gen2 Air-4828",
-                    "rssi" to rssi,
-                    "proximity" to proximity
-                ))
-            }
+    private fun checkBleVisitExits(now: Long) {
+        for ((parent, visit) in activeBleVisits.entries) {
+            val durationSec = BedtimePolicies.evaluateBleVisitExit(visit, now) ?: continue
+            activeBleVisits.remove(parent, visit)
+            val parentLabel = if (parent == ParentIdentity.HALEY) "Haley" else "Paul"
+            logSensorEvent("ParentBleExit", mapOf(
+                "parent" to parentLabel,
+                "wearable" to visit.wearableName,
+                "zone" to visit.zone.wireValue,
+                "duration_sec" to durationSec
+            ))
         }
     }
 
