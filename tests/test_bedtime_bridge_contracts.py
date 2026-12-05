@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import re
 import unittest
 import xml.etree.ElementTree as ET
@@ -52,7 +54,8 @@ class TestBedtimeBridgeManifestAndBuild(unittest.TestCase):
     def test_gradle_build_config_and_junit_dependency(self):
         gradle_text = (APP_DIR / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn('applicationId = "com.example.bedtimebridge"', gradle_text)
-        self.assertIn("testImplementation(libs.junit)", gradle_text)
+        self.assertIn("testImplementation(libs.junit.jupiter)", gradle_text)
+        self.assertIn("useJUnitPlatform()", gradle_text)
         self.assertRegex(gradle_text, r'versionName\s*=\s*"\d+\.\d+"')
         self.assertRegex(gradle_text, r"versionCode\s*=\s*\d+")
 
@@ -126,6 +129,43 @@ class TestBedtimeBridgeDomainInvariants(unittest.TestCase):
         self.assertIn("BedtimePolicies.resolveTelemetryEndpoints(", sensor)
         self.assertIn("setTelemetryEndpointOverride", sensor)
         self.assertIn("setTelemetryEndpointOverride", main_act)
+
+    def test_hmac_sha256_signing_parity_and_zero_hardcoded_keys(self):
+        for kt in KOTLIN_ROOT.rglob("*.kt"):
+            src = kt.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "x-agy-key",
+                src.lower(),
+                f"Hardcoded x-agy-key must not appear in {kt.name}",
+            )
+
+        policies = (KOTLIN_ROOT / "util" / "BedtimePolicies.kt").read_text(encoding="utf-8")
+        sensor = (KOTLIN_ROOT / "util" / "SleepSensorManager.kt").read_text(encoding="utf-8")
+        main_act = (KOTLIN_ROOT / "MainActivity.kt").read_text(encoding="utf-8")
+        policies_test = (TEST_SRC / "BedtimePoliciesTest.kt").read_text(encoding="utf-8")
+
+        self.assertIn("HmacSHA256", policies)
+        self.assertIn("X-AGY-Timestamp", policies)
+        self.assertIn("X-AGY-Nonce", policies)
+        self.assertIn("X-AGY-Signature", policies)
+        self.assertIn('"$tsStr.$nonce.$body"', policies)
+
+        self.assertIn("getTelemetrySigningSecret", sensor)
+        self.assertIn("BedtimePolicies.buildSignedTelemetryHeaders(", sensor)
+        self.assertIn("setTelemetrySigningSecret", main_act)
+
+        vec1 = hmac.new(
+            b"test-secret",
+            b'1700000000.nonce-12345678.{"event":"BedMotion"}',
+            hashlib.sha256,
+        ).hexdigest()
+        vec2 = hmac.new(
+            b"bedtime-bridge-parity-key-2026",
+            b'1765000000.11111111-2222-4333-8444-555555555555.{"event":"CrySpike","db":61.5}',
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertIn(vec1, policies_test)
+        self.assertIn(vec2, policies_test)
 
 
 if __name__ == "__main__":
