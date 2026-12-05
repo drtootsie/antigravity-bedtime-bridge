@@ -595,6 +595,7 @@ object SleepSensorManager : SensorEventListener {
 
     private const val PREFS_NAME = "bedtime_bridge_prefs"
     private const val KEY_TELEMETRY_ENDPOINT_OVERRIDE = "telemetry_endpoint_override"
+    private const val KEY_TELEMETRY_SIGNING_SECRET = "telemetry_signing_secret"
     private const val PENDING_QUEUE_FILE = "pending_telemetry_queue.jsonl"
     private val queueLock = Any()
 
@@ -611,6 +612,29 @@ object SleepSensorManager : SensorEventListener {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_TELEMETRY_ENDPOINT_OVERRIDE, normalized)
+            .apply()
+        return normalized
+    }
+
+    fun getCustomTelemetrySigningSecret(context: Context?): String {
+        val ctx = context ?: appContext ?: return ""
+        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_TELEMETRY_SIGNING_SECRET, "")
+            ?.trim()
+            ?: ""
+    }
+
+    fun getTelemetrySigningSecret(context: Context?): String {
+        val custom = getCustomTelemetrySigningSecret(context)
+        if (custom.isNotEmpty()) return custom
+        return com.example.bedtimebridge.BuildConfig.TELEMETRY_HMAC_SECRET.trim()
+    }
+
+    fun setTelemetrySigningSecret(context: Context, rawSecret: String?): String {
+        val normalized = rawSecret?.trim() ?: ""
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TELEMETRY_SIGNING_SECRET, normalized)
             .apply()
         return normalized
     }
@@ -648,7 +672,7 @@ object SleepSensorManager : SensorEventListener {
                 val timestampSec = System.currentTimeMillis() / 1000L
                 val nonce = java.util.UUID.randomUUID().toString()
                 val signedHeaders = BedtimePolicies.buildSignedTelemetryHeaders(
-                    secret = com.example.bedtimebridge.BuildConfig.TELEMETRY_HMAC_SECRET,
+                    secret = getTelemetrySigningSecret(appContext),
                     timestampSec = timestampSec,
                     nonce = nonce,
                     body = jsonPayload
