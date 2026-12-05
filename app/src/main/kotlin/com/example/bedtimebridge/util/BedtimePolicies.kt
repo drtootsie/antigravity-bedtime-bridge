@@ -214,24 +214,32 @@ object BedtimePolicies {
         }
     }
 
+    /**
+     * Computes lowercase hex HMAC-SHA256 digest of [message] using UTF-8 [secret].
+     */
     fun computeHmacSha256Hex(secret: String, message: String): String {
         val mac = javax.crypto.Mac.getInstance("HmacSHA256")
         val keySpec = javax.crypto.spec.SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256")
         mac.init(keySpec)
         return mac.doFinal(message.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+            .joinToString("") { "%02x".format(java.util.Locale.US, it) }
     }
 
+    /**
+     * Builds replay-protected telemetry headers (`X-AGY-Timestamp`, UUID `X-AGY-Nonce`,
+     * lowercase hex `X-AGY-Signature` over `"{timestamp}.{nonce}.{body}"`, and `X-AGY-Device`).
+     */
     fun buildSignedTelemetryHeaders(
         secret: String,
-        timestampSec: Long,
-        nonce: String,
+        timestampSec: Long = System.currentTimeMillis() / 1000L,
+        nonce: String = java.util.UUID.randomUUID().toString(),
         body: String,
         deviceId: String = "theo-pixel7a"
     ): Map<String, String> {
-        if (secret.isBlank()) return emptyMap()
+        val normalizedSecret = secret.trim()
+        if (normalizedSecret.isEmpty()) return emptyMap()
         val tsStr = timestampSec.toString()
-        val sig = computeHmacSha256Hex(secret, "$tsStr.$nonce.$body")
+        val sig = computeHmacSha256Hex(normalizedSecret, "$tsStr.$nonce.$body")
         return mapOf(
             "X-AGY-Device" to deviceId,
             "X-AGY-Timestamp" to tsStr,
