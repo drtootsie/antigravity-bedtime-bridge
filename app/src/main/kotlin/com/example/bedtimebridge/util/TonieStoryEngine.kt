@@ -2,8 +2,11 @@ package com.example.bedtimebridge.util
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.DynamicsProcessing
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Calendar
 
 data class TonieTrack(
     val title: String,
@@ -36,6 +40,7 @@ data class ToniePlaybackState(
 object TonieStoryEngine {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var mediaPlayer: MediaPlayer? = null
+    private var dynamicsProcessing: DynamicsProcessing? = null
     private var progressJob: Job? = null
     private var fadeJob: Job? = null
 
@@ -46,6 +51,8 @@ object TonieStoryEngine {
     private var currentIndex = 0
     private var isLoopingAllNight = true
     private var volume = 1.0f
+    private var appContext: Context? = null
+    private var userPaused = false
 
     private val storiesDir = File("/sdcard/Music/Tonie_Bedtime_Stories")
 
@@ -70,14 +77,43 @@ object TonieStoryEngine {
     }
 
     /**
-     * Respects the device's current hardware STREAM_MUSIC volume without overriding or
-     * resetting it between stories, on resume, or on dock launch.
+     * Nighttime hardware STREAM_MUSIC volume cap (8:15 PM - 7:14 AM).
+     * Never boosts volume upward; only caps accidental volume-up spikes above 45%.
      */
-    fun enforceBedtimeVolume(@Suppress("UNUSED_PARAMETER") context: Context) {
-        // Intentionally no-op: preserve user-selected hardware media volume across tracks.
+    fun enforceBedtimeVolume(context: Context): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val cal = Calendar.getInstance()
+        val cap = BedtimePolicies.computeMaxNightStreamVolume(
+            maxVolume = maxVol,
+            hour24 = cal.get(Calendar.HOUR_OF_DAY),
+            minute = cal.get(Calendar.MINUTE)
+        ) ?: return false
+
+        val currentVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (currentVol > cap) {
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, cap, 0)
+            _playbackState.value = _playbackState.value.copy(isVolumeClamped = true)
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Called by BedtimePlaybackService watchdog to cap volume spikes and recover
+     * if Android unexpectedly killed or stalled MediaPlayer mid-night.
+     */
+    fun verifyPlaybackHealth(context: Context) {
+        appContext = context.applicationContext
+        enforceBedtimeVolume(context)
+        if (!userPaused && _playbackState.value.isPlaying && mediaPlayer?.isPlaying != true) {
+            playTrack(context, currentIndex)
+        }
     }
 
     fun playTrack(context: Context, index: Int) {
+        appContext = context.applicationContext
+        userPaused = false
         if (playlist.isEmpty()) {
             loadPlaylist()
             if (playlist.isEmpty()) return
@@ -85,9 +121,15 @@ object TonieStoryEngine {
         currentIndex = index.coerceIn(0, playlist.size - 1)
         val track = playlist[currentIndex]
 
-        stop()
+        stopInternal(stopService = false)
+        val wasClamped = enforceBedtimeVolume(context)
 
         try {
+            val cal = Calendar.getInstance()
+            val targetGain = BedtimePolicies.computeStoryPlayerGain(
+                cal.get(Calendar.HOUR_OF_DAY),
+                cal.get(Calendar.MINUTE)
+            )
             val mp = MediaPlayer().apply {
                 setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
                 setAudioAttributes(
@@ -98,11 +140,13 @@ object TonieStoryEngine {
                 )
                 setDataSource(context, Uri.fromFile(track.file))
                 prepare()
-                setVolume(volume, volume)
+                setVolume(0.05f, 0.05f)
+                attachSoftLimiter(audioSessionId)
                 start()
             }
 
             mediaPlayer = mp
+            startFadeIn(mp, targetGain)
             _playbackState.value = _playbackState.value.copy(
                 isPlaying = true,
                 currentTrackTitle = track.title,
@@ -110,9 +154,10 @@ object TonieStoryEngine {
                 totalTracks = playlist.size,
                 durationSeconds = mp.duration / 1000,
                 currentPositionSeconds = 0,
-                isVolumeClamped = false
+                isVolumeClamped = wasClamped
             )
 
+            com.example.bedtimebridge.service.BedtimePlaybackService.start(context, track.title)
             SleepSensorManager.logAudioStateChanged(track.title, true, 0)
 
             mp.setOnCompletionListener {
@@ -140,16 +185,22 @@ object TonieStoryEngine {
     }
 
     fun togglePlayPause(context: Context) {
+        appContext = context.applicationContext
         val mp = mediaPlayer
         if (mp != null && mp.isPlaying) {
+            userPaused = true
             mp.pause()
             _playbackState.value = _playbackState.value.copy(isPlaying = false)
             progressJob?.cancel()
+            com.example.bedtimebridge.service.BedtimePlaybackService.stop(context)
             SleepSensorManager.logAudioStateChanged(_playbackState.value.currentTrackTitle, false, _playbackState.value.currentPositionSeconds)
         } else if (mp != null) {
+            userPaused = false
+            enforceBedtimeVolume(context)
             mp.start()
             _playbackState.value = _playbackState.value.copy(isPlaying = true)
             startProgressTracker(context)
+            com.example.bedtimebridge.service.BedtimePlaybackService.start(context, _playbackState.value.currentTrackTitle)
             SleepSensorManager.logAudioStateChanged(_playbackState.value.currentTrackTitle, true, _playbackState.value.currentPositionSeconds)
         } else {
             playTrack(context, currentIndex)
@@ -185,11 +236,68 @@ object TonieStoryEngine {
         }
     }
 
+    private fun attachSoftLimiter(audioSessionId: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        try {
+            val config = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                1,
+                false, 0,
+                false, 0,
+                false, 0,
+                true
+            ).build()
+            val dp = DynamicsProcessing(0, audioSessionId, config).apply {
+                val limiter = DynamicsProcessing.Limiter(
+                    true,   // inUse
+                    true,   // enabled
+                    0,      // linkGroup
+                    3.0f,   // attackTime ms
+                    50.0f,  // releaseTime ms
+                    8.0f,   // ratio
+                    -3.0f,  // threshold dB (matches PWA soft limiter)
+                    0.0f    // postGain dB
+                )
+                setLimiterAllChannelsTo(limiter)
+                enabled = true
+            }
+            dynamicsProcessing = dp
+        } catch (_: Exception) {
+            dynamicsProcessing = null
+        }
+    }
+
+    private fun startFadeIn(mp: MediaPlayer, targetGain: Float) {
+        fadeJob?.cancel()
+        fadeJob = scope.launch {
+            val steps = 15
+            for (step in 1..steps) {
+                if (!isActive || mediaPlayer !== mp) break
+                val g = (targetGain * (step.toFloat() / steps)).coerceIn(0.05f, 1.0f)
+                try {
+                    mp.setVolume(g, g)
+                } catch (_: Exception) {
+                    break
+                }
+                delay(100L)
+            }
+        }
+    }
+
     fun stop() {
+        userPaused = true
+        stopInternal(stopService = true)
+    }
+
+    private fun stopInternal(stopService: Boolean) {
         val lastTitle = _playbackState.value.currentTrackTitle
         val lastPos = _playbackState.value.currentPositionSeconds
         progressJob?.cancel()
         fadeJob?.cancel()
+        try {
+            dynamicsProcessing?.release()
+        } catch (_: Exception) {}
+        dynamicsProcessing = null
         try {
             mediaPlayer?.let {
                 if (it.isPlaying) {
@@ -200,6 +308,9 @@ object TonieStoryEngine {
         } catch (_: Exception) {}
         mediaPlayer = null
         _playbackState.value = _playbackState.value.copy(isPlaying = false, currentPositionSeconds = 0)
+        if (stopService) {
+            appContext?.let { com.example.bedtimebridge.service.BedtimePlaybackService.stop(it) }
+        }
         SleepSensorManager.logAudioStateChanged(lastTitle, false, lastPos)
     }
 }
