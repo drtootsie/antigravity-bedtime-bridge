@@ -2,8 +2,7 @@ package com.example.bedtimebridge.util
 
 enum class BleProximityZone(val wireValue: String, val debounceMs: Long) {
     BEDSIDE("BEDSIDE", 25000L),
-    IN_ROOM("IN_ROOM", 25000L),
-    NEARBY_HALLWAY("NEARBY_HALLWAY", 45000L)
+    IN_ROOM("IN_ROOM", 25000L)
 }
 
 enum class ParentIdentity {
@@ -16,11 +15,18 @@ data class WearableMatch(
     val wearableName: String
 )
 
+enum class SleepClockPhase {
+    NIGHT_SLEEP,
+    DAWN_BRIDGE,
+    OK_TO_WAKE
+}
+
 /**
  * Pure, JVM-testable bedtime domain policies shared across MainActivity,
  * BedtimeDockReceiver, SleepSensorManager, TonieStoryEngine, and CircadianSoundEngine.
  */
 object BedtimePolicies {
+    const val DAWN_BRIDGE_START_MINUTE = 5 * 60     // 5:00 AM
     const val OK_TO_WAKE_START_MINUTE = 7 * 60 + 15 // 7:15 AM
     const val OK_TO_WAKE_END_MINUTE = 19 * 60       // 7:00 PM
     const val DOCK_WINDOW_START_MINUTE = 18 * 60    // 6:00 PM
@@ -55,9 +61,17 @@ object BedtimePolicies {
         return ordered.toList()
     }
 
-    fun isOkToWake(hour24: Int, minute: Int): Boolean {
+    fun resolveSleepClockPhase(hour24: Int, minute: Int): SleepClockPhase {
         val minuteOfDay = hour24 * 60 + minute
-        return minuteOfDay in OK_TO_WAKE_START_MINUTE until OK_TO_WAKE_END_MINUTE
+        return when {
+            minuteOfDay in OK_TO_WAKE_START_MINUTE until OK_TO_WAKE_END_MINUTE -> SleepClockPhase.OK_TO_WAKE
+            minuteOfDay in DAWN_BRIDGE_START_MINUTE until OK_TO_WAKE_START_MINUTE -> SleepClockPhase.DAWN_BRIDGE
+            else -> SleepClockPhase.NIGHT_SLEEP
+        }
+    }
+
+    fun isOkToWake(hour24: Int, minute: Int): Boolean {
+        return resolveSleepClockPhase(hour24, minute) == SleepClockPhase.OK_TO_WAKE
     }
 
     fun isDockBedtimeWindow(hour24: Int, minute: Int): Boolean {
@@ -102,11 +116,39 @@ object BedtimePolicies {
     }
 
     fun classifyBleProximity(rssi: Int): BleProximityZone? {
-        if (rssi < -88) return null
+        if (rssi < -78) return null
         return when {
             rssi >= -68 -> BleProximityZone.BEDSIDE
-            rssi >= -78 -> BleProximityZone.IN_ROOM
-            else -> BleProximityZone.NEARBY_HALLWAY
+            else -> BleProximityZone.IN_ROOM
+        }
+    }
+
+    /**
+     * Gentle overnight player gain scaling (without altering hardware STREAM_MUSIC).
+     * Deep night (8:15 PM - 7:14 AM) trims gain to 0.72f (~-2.8 dB) for steady sleep audio.
+     */
+    fun computeStoryPlayerGain(hour24: Int, minute: Int): Float {
+        val minuteOfDay = hour24 * 60 + minute
+        val deepNightStart = 20 * 60 + 15 // 8:15 PM
+        return if (minuteOfDay >= deepNightStart || minuteOfDay < OK_TO_WAKE_START_MINUTE) {
+            0.72f
+        } else {
+            1.0f
+        }
+    }
+
+    /**
+     * Nighttime hardware STREAM_MUSIC volume ceiling (8:15 PM - 7:14 AM).
+     * Never boosts volume upward; only caps accidental volume-rocker spikes above 45%.
+     */
+    fun computeMaxNightStreamVolume(maxVolume: Int, hour24: Int, minute: Int): Int? {
+        if (maxVolume <= 0) return null
+        val minuteOfDay = hour24 * 60 + minute
+        val deepNightStart = 20 * 60 + 15 // 8:15 PM
+        return if (minuteOfDay >= deepNightStart || minuteOfDay < OK_TO_WAKE_START_MINUTE) {
+            (maxVolume * 0.45f).toInt().coerceAtLeast(1)
+        } else {
+            null
         }
     }
 

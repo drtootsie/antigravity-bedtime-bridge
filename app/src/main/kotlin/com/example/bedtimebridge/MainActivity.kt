@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.bedtimebridge.util.BedtimePolicies
+import com.example.bedtimebridge.util.SleepClockPhase
 import com.example.bedtimebridge.util.SleepSensorManager
 import com.example.bedtimebridge.util.TonieStoryEngine
 import kotlinx.coroutines.delay
@@ -129,8 +130,11 @@ class MainActivity : ComponentActivity() {
             var currentMinute by remember {
                 mutableIntStateOf(Calendar.getInstance().get(Calendar.MINUTE))
             }
-            // 7:15 AM OK-To-Wake condition (7:15 AM - 6:59 PM = Daytime Wake, 7:00 PM - 7:14 AM = Night Sleep)
-            val isOkToWake = BedtimePolicies.isOkToWake(currentHour24, currentMinute)
+            // 5:00 AM - 7:14 AM = Dawn Bridge, 7:15 AM - 6:59 PM = OK-To-Wake, 7:00 PM - 4:59 AM = Night Sleep
+            val sleepPhase = BedtimePolicies.resolveSleepClockPhase(currentHour24, currentMinute)
+            val isOkToWake = sleepPhase == SleepClockPhase.OK_TO_WAKE
+            val isDawnBridge = sleepPhase == SleepClockPhase.DAWN_BRIDGE
+            val dawnAmber = Color(0xFFFFB74D)
 
             // Charging and Bedtime Screen Policy:
             // Screen stays awake unconditionally when in sleep mode, or when docked during night sleep hours
@@ -192,7 +196,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 7:15 AM OK-To-Wake Event Telemetry
+            // 5:00 AM Dawn Bridge + 7:15 AM OK-To-Wake Event Telemetry
+            var hasLoggedDawnBridgeToday by remember { mutableStateOf(false) }
+            LaunchedEffect(isDawnBridge) {
+                if (isDawnBridge && !hasLoggedDawnBridgeToday) {
+                    hasLoggedDawnBridgeToday = true
+                    SleepSensorManager.logDawnBridgeStarted()
+                } else if (!isDawnBridge) {
+                    hasLoggedDawnBridgeToday = false
+                }
+            }
+
             var hasLoggedOkToWakeToday by remember { mutableStateOf(false) }
             LaunchedEffect(isOkToWake) {
                 if (isOkToWake && !hasLoggedOkToWakeToday) {
@@ -320,7 +334,11 @@ class MainActivity : ComponentActivity() {
                                         fontSize = 96.sp,
                                         fontWeight = FontWeight.Thin,
                                         fontFamily = FontFamily.Monospace,
-                                        color = if (isOkToWake) MintCalm else AmberGlow.copy(alpha = 0.85f),
+                                        color = when {
+                                            isOkToWake -> MintCalm
+                                            isDawnBridge -> dawnAmber.copy(alpha = 0.9f)
+                                            else -> AmberGlow.copy(alpha = 0.85f)
+                                        },
                                         letterSpacing = (-4).sp
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -333,11 +351,19 @@ class MainActivity : ComponentActivity() {
                                 }
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    text = if (isOkToWake) "☀️ 7:15 AM • OK TO WAKE UP!" else "🌙 Night time • Stay cozy in bed",
+                                    text = when {
+                                        isOkToWake -> "☀️ 7:15 AM • OK TO WAKE UP!"
+                                        isDawnBridge -> "🌅 Almost morning • Cozy until 7:15 AM"
+                                        else -> "🌙 Night time • Stay cozy in bed"
+                                    },
                                     fontSize = 17.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isOkToWake) MintCalm else AmberGlow.copy(alpha = 0.7f)
+                                    color = when {
+                                        isOkToWake -> MintCalm
+                                        isDawnBridge -> dawnAmber.copy(alpha = 0.85f)
+                                        else -> AmberGlow.copy(alpha = 0.7f)
+                                    }
                                 )
 
                                 if (tonieState.isPlaying) {
@@ -441,6 +467,19 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Text("💧 Potty/Sip", fontSize = 10.sp, color = MintCalm.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace)
                                     }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF1A170D))
+                                            .border(1.dp, Color(0xFF332B14), RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                triggerBedsideOverride("Theo", "Awake Confirmed")
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("☀️ Awake", fontSize = 10.sp, color = dawnAmber.copy(alpha = 0.65f), fontFamily = FontFamily.Monospace)
+                                    }
                                 }
                             }
                         }
@@ -535,7 +574,11 @@ class MainActivity : ComponentActivity() {
                                     fontSize = 76.sp,
                                     fontWeight = FontWeight.ExtraLight,
                                     fontFamily = FontFamily.Monospace,
-                                    color = if (isOkToWake) MintCalm else AmberGlow,
+                                    color = when {
+                                        isOkToWake -> MintCalm
+                                        isDawnBridge -> dawnAmber
+                                        else -> AmberGlow
+                                    },
                                     letterSpacing = (-2).sp
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -549,11 +592,19 @@ class MainActivity : ComponentActivity() {
 
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = if (isOkToWake) "☀️ 7:15 AM • OK TO WAKE UP!" else "Target Wake: 7:15 AM CST (Stay Cozy in Bed 🌙)",
+                                text = when {
+                                    isOkToWake -> "☀️ 7:15 AM • OK TO WAKE UP!"
+                                    isDawnBridge -> "🌅 Dawn Bridge • Cozy until 7:15 AM"
+                                    else -> "Target Wake: 7:15 AM CST (Stay Cozy in Bed 🌙)"
+                                },
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isOkToWake) MintCalm else TextDim
+                                color = when {
+                                    isOkToWake -> MintCalm
+                                    isDawnBridge -> dawnAmber
+                                    else -> TextDim
+                                }
                             )
 
                             Spacer(modifier = Modifier.weight(0.5f))
@@ -839,6 +890,11 @@ class MainActivity : ComponentActivity() {
         val permissions = mutableListOf<String>()
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permissions.add(android.Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                permissions.add(android.Manifest.permission.READ_MEDIA_AUDIO)
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (checkSelfPermission(android.Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {

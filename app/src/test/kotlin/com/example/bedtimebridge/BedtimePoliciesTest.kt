@@ -69,13 +69,19 @@ class BedtimePoliciesTest {
     @Test
     fun bleProximityAndParentWearableClassificationWorksForHaleyAndPaul() {
         assertNull(BedtimePolicies.classifyBleProximity(-89))
-        assertEquals(BleProximityZone.NEARBY_HALLWAY, BedtimePolicies.classifyBleProximity(-88))
-        assertEquals(BleProximityZone.NEARBY_HALLWAY, BedtimePolicies.classifyBleProximity(-79))
+        assertNull(BedtimePolicies.classifyBleProximity(-88))
+        assertNull(BedtimePolicies.classifyBleProximity(-79))
         assertEquals(BleProximityZone.IN_ROOM, BedtimePolicies.classifyBleProximity(-78))
         assertEquals(BleProximityZone.IN_ROOM, BedtimePolicies.classifyBleProximity(-69))
         assertEquals(BleProximityZone.BEDSIDE, BedtimePolicies.classifyBleProximity(-68))
         assertEquals(25000L, BleProximityZone.BEDSIDE.debounceMs)
-        assertEquals(45000L, BleProximityZone.NEARBY_HALLWAY.debounceMs)
+        assertEquals(25000L, BleProximityZone.IN_ROOM.debounceMs)
+
+        assertEquals(1.0f, BedtimePolicies.computeStoryPlayerGain(19, 30), 0.0001f)
+        assertEquals(0.72f, BedtimePolicies.computeStoryPlayerGain(20, 15), 0.0001f)
+        assertEquals(0.72f, BedtimePolicies.computeStoryPlayerGain(2, 0), 0.0001f)
+        assertEquals(0.72f, BedtimePolicies.computeStoryPlayerGain(7, 14), 0.0001f)
+        assertEquals(1.0f, BedtimePolicies.computeStoryPlayerGain(7, 15), 0.0001f)
 
         val haleyMfg = BedtimePolicies.identifyParentWearable("AA:BB:CC:DD:EE:FF", "", hasOuraMfg = true, hasOuraUuid = false)
         assertNotNull(haleyMfg)
@@ -143,5 +149,38 @@ class BedtimePoliciesTest {
 
         val withInvalid = BedtimePolicies.resolveTelemetryEndpoints("ftp://invalid.local")
         assertEquals(defaults, withInvalid)
+    }
+
+    @Test
+    fun sleepClockPhaseCoversNightDawnBridgeAndOkToWake() {
+        assertEquals(
+            com.example.bedtimebridge.util.SleepClockPhase.NIGHT_SLEEP,
+            BedtimePolicies.resolveSleepClockPhase(4, 59)
+        )
+        assertEquals(
+            com.example.bedtimebridge.util.SleepClockPhase.DAWN_BRIDGE,
+            BedtimePolicies.resolveSleepClockPhase(5, 0)
+        )
+        assertEquals(
+            com.example.bedtimebridge.util.SleepClockPhase.DAWN_BRIDGE,
+            BedtimePolicies.resolveSleepClockPhase(7, 14)
+        )
+        assertEquals(
+            com.example.bedtimebridge.util.SleepClockPhase.OK_TO_WAKE,
+            BedtimePolicies.resolveSleepClockPhase(7, 15)
+        )
+        assertEquals(
+            com.example.bedtimebridge.util.SleepClockPhase.NIGHT_SLEEP,
+            BedtimePolicies.resolveSleepClockPhase(19, 0)
+        )
+    }
+
+    @Test
+    fun maxNightStreamVolumeCapsOnlyDuringOvernightHours() {
+        assertEquals(11, BedtimePolicies.computeMaxNightStreamVolume(25, 20, 15))
+        assertEquals(11, BedtimePolicies.computeMaxNightStreamVolume(25, 5, 30))
+        assertEquals(11, BedtimePolicies.computeMaxNightStreamVolume(25, 7, 14))
+        assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 7, 15))
+        assertEquals(null, BedtimePolicies.computeMaxNightStreamVolume(25, 19, 30))
     }
 }

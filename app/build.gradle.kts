@@ -11,8 +11,8 @@ android {
     applicationId = "com.example.bedtimebridge"
     minSdk = 26
     targetSdk = 36
-    versionCode = 41
-    versionName = "3.11"
+    versionCode = 43
+    versionName = "3.13"
   }
 
   buildTypes {

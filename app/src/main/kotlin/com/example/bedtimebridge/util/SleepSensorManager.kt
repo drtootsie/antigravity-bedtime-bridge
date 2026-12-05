@@ -346,11 +346,12 @@ object SleepSensorManager : SensorEventListener {
                 .build()
 
             val filters = listOf(
-                // Haley's Oura Ring Gen 3 (Oura Health Oy Company ID 0x02b2)
+                // Haley's Oura Ring Gen 3 / 5 (Oura Health Oy Company ID 0x02b2 + custom service UUID)
                 ScanFilter.Builder().setManufacturerData(0x02b2, byteArrayOf()).build(),
+                ScanFilter.Builder().setServiceUuid(OURA_CUSTOM_UUID).build(),
                 // Paul's RingConn Gen 2 Air (Static MAC F8:79:99:C0:48:28)
                 ScanFilter.Builder().setDeviceAddress("F8:79:99:C0:48:28").build(),
-                // Fallbacks by device name
+                // Fallbacks by exact advertised device name
                 ScanFilter.Builder().setDeviceName("RingConn Gen2 Air-4828").build(),
                 ScanFilter.Builder().setDeviceName("Oura Ring 5").build()
             )
@@ -404,8 +405,7 @@ object SleepSensorManager : SensorEventListener {
                 lastHaleyBleLogTime = now
                 val desc = when (proximity) {
                     "BEDSIDE" -> "👩 Haley at Bedside ($rssi dBm)"
-                    "IN_ROOM" -> "👩 Haley in Room ($rssi dBm)"
-                    else -> "👩 Haley Nearby / Hallway ($rssi dBm)"
+                    else -> "👩 Haley in Room ($rssi dBm)"
                 }
                 _sensorData.value = _sensorData.value.copy(
                     lastParentDetected = "Haley (Oura Ring)",
@@ -426,8 +426,7 @@ object SleepSensorManager : SensorEventListener {
                 val wearableName = match.wearableName
                 val desc = when (proximity) {
                     "BEDSIDE" -> "👨 Paul at Bedside ($rssi dBm)"
-                    "IN_ROOM" -> "👨 Paul in Room ($rssi dBm)"
-                    else -> "👨 Paul Nearby / Hallway ($rssi dBm)"
+                    else -> "👨 Paul in Room ($rssi dBm)"
                 }
                 _sensorData.value = _sensorData.value.copy(
                     lastParentDetected = "Paul ($wearableName)",
@@ -490,6 +489,14 @@ object SleepSensorManager : SensorEventListener {
     fun logOkToWakeTriggered() {
         logSensorEvent("OkToWakeTriggered", mapOf(
             "target" to "7:15 AM OK-To-Wake Sun Activated",
+            "story_playing" to TonieStoryEngine.playbackState.value.isPlaying,
+            "lux" to latestLux
+        ))
+    }
+
+    fun logDawnBridgeStarted() {
+        logSensorEvent("DawnBridgeStarted", mapOf(
+            "target" to "5:00 AM Dawn Bridge Activated",
             "story_playing" to TonieStoryEngine.playbackState.value.isPlaying,
             "lux" to latestLux
         ))
@@ -564,6 +571,8 @@ object SleepSensorManager : SensorEventListener {
 
     private const val PREFS_NAME = "bedtime_bridge_prefs"
     private const val KEY_TELEMETRY_ENDPOINT_OVERRIDE = "telemetry_endpoint_override"
+    private const val PENDING_QUEUE_FILE = "pending_telemetry_queue.jsonl"
+    private val queueLock = Any()
 
     fun getTelemetryEndpointOverride(context: Context?): String {
         val ctx = context ?: appContext ?: return ""
@@ -582,34 +591,85 @@ object SleepSensorManager : SensorEventListener {
         return normalized
     }
 
+    private fun postPayloadToEndpoints(jsonPayload: String, endpoints: List<String>): Boolean {
+        for (urlStr in endpoints) {
+            try {
+                val url = java.net.URL(urlStr)
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 3000
+                    readTimeout = 3000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("x-agy-key", "pancoast-agy-2026")
+                    doOutput = true
+                }
+                conn.outputStream.use { os ->
+                    os.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                }
+                val code = conn.responseCode
+                if (code in 200..299) {
+                    Log.i(TAG, "Live Wi-Fi telemetry pushed to $urlStr (code $code)")
+                    return true
+                } else {
+                    Log.w(TAG, "HTTP telemetry returned code $code from $urlStr")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "HTTP telemetry attempt failed for $urlStr: ${e.message}")
+            }
+        }
+        return false
+    }
+
+    private fun enqueuePendingTelemetry(jsonPayload: String) {
+        val ctx = appContext ?: return
+        synchronized(queueLock) {
+            try {
+                val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
+                FileWriter(queueFile, true).use { it.write(jsonPayload + "\n") }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to queue pending telemetry: ${e.message}")
+            }
+        }
+    }
+
+    private fun flushPendingTelemetry(endpoints: List<String>) {
+        val ctx = appContext ?: return
+        val lines: List<String>
+        synchronized(queueLock) {
+            val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
+            if (!queueFile.exists()) return
+            lines = queueFile.readLines().filter { it.isNotBlank() }
+            if (lines.isEmpty()) {
+                queueFile.delete()
+                return
+            }
+            queueFile.delete()
+        }
+        val remaining = mutableListOf<String>()
+        var keepQueueing = false
+        for (line in lines) {
+            if (keepQueueing || !postPayloadToEndpoints(line, endpoints)) {
+                keepQueueing = true
+                remaining.add(line)
+            }
+        }
+        if (remaining.isNotEmpty()) {
+            synchronized(queueLock) {
+                val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
+                FileWriter(queueFile, true).use { fw ->
+                    for (r in remaining) fw.write(r + "\n")
+                }
+            }
+        }
+    }
+
     private fun pushTelemetryHttp(jsonPayload: String) {
         scope.launch(Dispatchers.IO) {
             val overrideUrl = getTelemetryEndpointOverride(appContext)
             val endpoints = BedtimePolicies.resolveTelemetryEndpoints(overrideUrl)
-            for (urlStr in endpoints) {
-                try {
-                    val url = java.net.URL(urlStr)
-                    val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 3000
-                        readTimeout = 3000
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("x-agy-key", "pancoast-agy-2026")
-                        doOutput = true
-                    }
-                    conn.outputStream.use { os ->
-                        os.write(jsonPayload.toByteArray(Charsets.UTF_8))
-                    }
-                    val code = conn.responseCode
-                    if (code in 200..299) {
-                        Log.i(TAG, "Live Wi-Fi telemetry pushed to $urlStr (code $code)")
-                        break
-                    } else {
-                        Log.w(TAG, "HTTP telemetry returned code $code from $urlStr")
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "HTTP telemetry attempt failed for $urlStr: ${e.message}")
-                }
+            flushPendingTelemetry(endpoints)
+            if (!postPayloadToEndpoints(jsonPayload, endpoints)) {
+                enqueuePendingTelemetry(jsonPayload)
             }
         }
     }
