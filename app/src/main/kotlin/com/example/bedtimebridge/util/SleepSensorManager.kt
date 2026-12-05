@@ -51,7 +51,11 @@ data class SleepSensorData(
     val isMotionDetected: Boolean = false,
     val lastParentDetected: String = "None in range",
     val lastEventDescription: String = "Sensing Active • All Quiet",
-    val lastEventTime: String = "--:--"
+    val lastEventTime: String = "--:--",
+    val telemetryConsecutiveFailures: Int = 0,
+    val telemetryTotalFailures: Int = 0,
+    val telemetryLastError: String? = null,
+    val isTelemetryAlertActive: Boolean = false
 )
 
 object SleepSensorManager : SensorEventListener {
@@ -598,6 +602,34 @@ object SleepSensorManager : SensorEventListener {
     private const val KEY_TELEMETRY_SIGNING_SECRET = "telemetry_signing_secret"
     private const val PENDING_QUEUE_FILE = "pending_telemetry_queue.jsonl"
     private val queueLock = Any()
+    private val telemetryStatusLock = Any()
+    private var telemetryDeliveryStatus = TelemetryDeliveryStatus()
+
+    private fun updateTelemetryDeliveryStatus(success: Boolean, error: String? = null) {
+        val updated = synchronized(telemetryStatusLock) {
+            telemetryDeliveryStatus = if (success) {
+                BedtimePolicies.recordTelemetrySuccess(telemetryDeliveryStatus)
+            } else {
+                BedtimePolicies.recordTelemetryFailure(
+                    telemetryDeliveryStatus,
+                    error ?: "Unknown telemetry delivery error"
+                )
+            }
+            telemetryDeliveryStatus
+        }
+        _sensorData.value = _sensorData.value.copy(
+            telemetryConsecutiveFailures = updated.consecutiveFailures,
+            telemetryTotalFailures = updated.totalFailures,
+            telemetryLastError = updated.lastError,
+            isTelemetryAlertActive = updated.isAlertActive
+        )
+        if (updated.isAlertActive) {
+            Log.e(
+                TAG,
+                "Telemetry delivery alert active (${updated.consecutiveFailures} consecutive failures): ${updated.lastError}"
+            )
+        }
+    }
 
     fun getTelemetryEndpointOverride(context: Context?): String {
         val ctx = context ?: appContext ?: return ""
@@ -666,6 +698,7 @@ object SleepSensorManager : SensorEventListener {
     }
 
     private fun postPayloadToEndpoints(jsonPayload: String, endpoints: List<String>): Boolean {
+        var lastError: String? = null
         for (urlStr in endpoints) {
             try {
                 val url = java.net.URL(urlStr)
@@ -694,14 +727,21 @@ object SleepSensorManager : SensorEventListener {
                 val code = conn.responseCode
                 if (code in 200..299) {
                     Log.i(TAG, "Live Wi-Fi telemetry pushed to $urlStr (code $code)")
+                    updateTelemetryDeliveryStatus(success = true)
                     return true
                 } else {
+                    lastError = "HTTP $code from $urlStr"
                     Log.w(TAG, "HTTP telemetry returned code $code from $urlStr")
                 }
             } catch (e: Exception) {
+                lastError = "${e.javaClass.simpleName}: ${e.message ?: "request failed"}"
                 Log.w(TAG, "HTTP telemetry attempt failed for $urlStr: ${e.message}")
             }
         }
+        updateTelemetryDeliveryStatus(
+            success = false,
+            error = lastError ?: "All telemetry endpoints failed"
+        )
         return false
     }
 
