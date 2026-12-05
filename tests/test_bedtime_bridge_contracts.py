@@ -54,7 +54,8 @@ class TestBedtimeBridgeManifestAndBuild(unittest.TestCase):
     def test_gradle_build_config_and_junit_dependency(self):
         gradle_text = (APP_DIR / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn('applicationId = "com.example.bedtimebridge"', gradle_text)
-        self.assertIn("testImplementation(libs.junit)", gradle_text)
+        self.assertIn("testImplementation(libs.junit.jupiter)", gradle_text)
+        self.assertIn("useJUnitPlatform()", gradle_text)
         self.assertRegex(gradle_text, r'versionName\s*=\s*"\d+\.\d+"')
         self.assertRegex(gradle_text, r"versionCode\s*=\s*\d+")
 
