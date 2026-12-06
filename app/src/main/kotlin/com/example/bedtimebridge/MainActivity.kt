@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.bedtimebridge.util.BedtimePolicies
+import com.example.bedtimebridge.util.DeviceUsageTracker
 import com.example.bedtimebridge.util.SleepClockPhase
 import com.example.bedtimebridge.util.SleepSensorManager
 import com.example.bedtimebridge.util.TonieStoryEngine
@@ -86,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DeviceUsageTracker.initSession(this)
 
         // Allow app to show over lockscreen and turn screen on
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
