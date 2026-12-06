@@ -127,6 +127,7 @@ class TestBedtimeBridgeDomainInvariants(unittest.TestCase):
         self.assertIn("https://telemetry.pepperpancoast.com/api/bedtime/telemetry", policies)
         self.assertIn("https://agy.pepperpancoast.com/api/bedtime/telemetry", policies)
         self.assertIn("BedtimePolicies.resolveTelemetryEndpoints(", sensor)
+        self.assertIn("BedtimePolicies.capPendingTelemetryQueue(", sensor)
         self.assertIn("setTelemetryEndpointOverride", sensor)
         self.assertIn("setTelemetryEndpointOverride", main_act)
 

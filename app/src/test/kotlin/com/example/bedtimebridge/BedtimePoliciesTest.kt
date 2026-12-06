@@ -273,4 +273,17 @@ class BedtimePoliciesTest {
         assertNull(status.lastError)
         assertFalse(status.isAlertActive)
     }
+
+    @Test
+    fun pendingTelemetryQueueCapsOldestEntriesAndFiltersBlanks() {
+        assertTrue(BedtimePolicies.capPendingTelemetryQueue(listOf("", "  ")).isEmpty())
+        assertTrue(BedtimePolicies.capPendingTelemetryQueue(listOf("{\"a\":1}"), maxEntries = 0).isEmpty())
+
+        val input = listOf(" ", "{\"id\":1}", "{\"id\":2}", "", "{\"id\":3}", "{\"id\":4}")
+        val capped = BedtimePolicies.capPendingTelemetryQueue(input, maxEntries = 3)
+        assertEquals(listOf("{\"id\":2}", "{\"id\":3}", "{\"id\":4}"), capped)
+
+        val underCap = BedtimePolicies.capPendingTelemetryQueue(listOf("{\"id\":1}", "{\"id\":2}"), maxEntries = 5)
+        assertEquals(listOf("{\"id\":1}", "{\"id\":2}"), underCap)
+    }
 }
