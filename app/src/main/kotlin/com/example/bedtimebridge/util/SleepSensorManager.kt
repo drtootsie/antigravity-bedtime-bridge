@@ -747,10 +747,15 @@ object SleepSensorManager : SensorEventListener {
 
     private fun enqueuePendingTelemetry(jsonPayload: String) {
         val ctx = appContext ?: return
+        if (jsonPayload.isBlank()) return
         synchronized(queueLock) {
             try {
                 val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
-                FileWriter(queueFile, true).use { it.write(jsonPayload + "\n") }
+                val existing = if (queueFile.exists()) queueFile.readLines() else emptyList()
+                val capped = BedtimePolicies.capPendingTelemetryQueue(existing + jsonPayload)
+                FileWriter(queueFile, false).use { fw ->
+                    for (line in capped) fw.write(line + "\n")
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to queue pending telemetry: ${e.message}")
             }
@@ -763,7 +768,7 @@ object SleepSensorManager : SensorEventListener {
         synchronized(queueLock) {
             val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
             if (!queueFile.exists()) return
-            lines = queueFile.readLines().filter { it.isNotBlank() }
+            lines = BedtimePolicies.capPendingTelemetryQueue(queueFile.readLines())
             if (lines.isEmpty()) {
                 queueFile.delete()
                 return
@@ -781,8 +786,10 @@ object SleepSensorManager : SensorEventListener {
         if (remaining.isNotEmpty()) {
             synchronized(queueLock) {
                 val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
-                FileWriter(queueFile, true).use { fw ->
-                    for (r in remaining) fw.write(r + "\n")
+                val existing = if (queueFile.exists()) queueFile.readLines() else emptyList()
+                val capped = BedtimePolicies.capPendingTelemetryQueue(remaining + existing)
+                FileWriter(queueFile, false).use { fw ->
+                    for (r in capped) fw.write(r + "\n")
                 }
             }
         }

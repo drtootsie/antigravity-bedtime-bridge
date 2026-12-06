@@ -54,6 +54,20 @@ object BedtimePolicies {
     const val DEFAULT_PRIMARY_TELEMETRY_URL = "https://telemetry.pepperpancoast.com/api/bedtime/telemetry"
     const val DEFAULT_FALLBACK_TELEMETRY_URL = "https://agy.pepperpancoast.com/api/bedtime/telemetry"
     const val TELEMETRY_FAILURE_ALERT_THRESHOLD = 3
+    const val MAX_PENDING_TELEMETRY_QUEUE = 200
+
+    /**
+     * Filters blank lines and bounds the pending telemetry queue to the most recent
+     * [maxEntries] payloads so offline periods cannot grow the queue file unboundedly.
+     */
+    fun capPendingTelemetryQueue(
+        lines: List<String>,
+        maxEntries: Int = MAX_PENDING_TELEMETRY_QUEUE
+    ): List<String> {
+        if (maxEntries <= 0) return emptyList()
+        val nonBlank = lines.filter { it.isNotBlank() }
+        return if (nonBlank.size <= maxEntries) nonBlank else nonBlank.takeLast(maxEntries)
+    }
 
     fun recordTelemetrySuccess(current: TelemetryDeliveryStatus): TelemetryDeliveryStatus {
         return current.copy(
