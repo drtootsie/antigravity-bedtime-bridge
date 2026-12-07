@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.bedtimebridge.util.BedtimePolicies
+import com.example.bedtimebridge.util.CircadianSoundEngine
 import com.example.bedtimebridge.util.DeviceUsageTracker
 import com.example.bedtimebridge.util.SleepClockPhase
 import com.example.bedtimebridge.util.SleepSensorManager
@@ -136,6 +137,8 @@ class MainActivity : ComponentActivity() {
             val sleepPhase = BedtimePolicies.resolveSleepClockPhase(currentHour24, currentMinute)
             val isOkToWake = sleepPhase == SleepClockPhase.OK_TO_WAKE
             val isDawnBridge = sleepPhase == SleepClockPhase.DAWN_BRIDGE
+            val minutesUntilWake = BedtimePolicies.computeMinutesUntilWake(currentHour24, currentMinute)
+            val wakeCountdownLabel = BedtimePolicies.formatWakeCountdown(minutesUntilWake)
             val dawnAmber = Color(0xFFFFB74D)
 
             // Charging and Bedtime Screen Policy:
@@ -180,6 +183,13 @@ class MainActivity : ComponentActivity() {
             var hasSavedSecret by remember {
                 mutableStateOf(SleepSensorManager.getTelemetrySigningSecret(context).isNotEmpty())
             }
+            var savedWakeChimeVolume by remember {
+                mutableFloatStateOf(SleepSensorManager.getWakeChimeVolume(context))
+            }
+            var wakeChimeVolumeDraft by remember {
+                mutableFloatStateOf(SleepSensorManager.getWakeChimeVolume(context))
+            }
+            var isPreviewingChime by remember { mutableStateOf(false) }
 
             // Toddler Touch-Lock State (Requires 3-second continuous hold to exit sleep screen)
             var isHoldTouching by remember { mutableStateOf(false) }
@@ -373,6 +383,16 @@ class MainActivity : ComponentActivity() {
                                         else -> AmberGlow.copy(alpha = 0.7f)
                                     }
                                 )
+
+                                if (!isOkToWake) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "⏳ $wakeCountdownLabel",
+                                        fontSize = 13.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (isDawnBridge) dawnAmber.copy(alpha = 0.75f) else TextDim.copy(alpha = 0.85f)
+                                    )
+                                }
 
                                 if (tonieState.isPlaying) {
                                     Spacer(modifier = Modifier.height(28.dp))
@@ -614,6 +634,15 @@ class MainActivity : ComponentActivity() {
                                     else -> TextDim
                                 }
                             )
+                            if (!isOkToWake) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "⏳ $wakeCountdownLabel",
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isDawnBridge) dawnAmber.copy(alpha = 0.85f) else TextMutedWarm
+                                )
+                            }
 
                             Spacer(modifier = Modifier.weight(0.5f))
 
@@ -777,6 +806,7 @@ class MainActivity : ComponentActivity() {
                                     .clickable {
                                         endpointDraft = SleepSensorManager.getTelemetryEndpointOverride(context)
                                         secretDraft = SleepSensorManager.getCustomTelemetrySigningSecret(context)
+                                        wakeChimeVolumeDraft = SleepSensorManager.getWakeChimeVolume(context)
                                         showEndpointDialog = true
                                     }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -812,13 +842,19 @@ class MainActivity : ComponentActivity() {
 
                             if (showEndpointDialog) {
                                 AlertDialog(
-                                    onDismissRequest = { showEndpointDialog = false },
+                                    onDismissRequest = {
+                                        if (isPreviewingChime) {
+                                            CircadianSoundEngine.stop()
+                                            isPreviewingChime = false
+                                        }
+                                        showEndpointDialog = false
+                                    },
                                     containerColor = OledDarkSurface,
                                     titleContentColor = TextWarmWhite,
                                     textContentColor = TextMutedWarm,
                                     title = {
                                         Text(
-                                            text = "Telemetry Settings",
+                                            text = "Parent & Telemetry Settings",
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -853,6 +889,66 @@ class MainActivity : ComponentActivity() {
                                                 placeholder = { Text("Leave blank for BuildConfig default", fontSize = 12.sp) },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
+                                            Spacer(modifier = Modifier.height(14.dp))
+                                            Text(
+                                                text = "Morning Wake Chime Volume: ${(wakeChimeVolumeDraft * 100).toInt()}%",
+                                                fontSize = 12.sp,
+                                                color = TextWarmWhite,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Slider(
+                                                value = wakeChimeVolumeDraft,
+                                                onValueChange = { nextVol ->
+                                                    val clamped = BedtimePolicies.clampWakeChimeVolume(nextVol)
+                                                    wakeChimeVolumeDraft = clamped
+                                                    if (isPreviewingChime) {
+                                                        CircadianSoundEngine.setVolume(clamped)
+                                                    }
+                                                },
+                                                valueRange = BedtimePolicies.MIN_WAKE_CHIME_VOLUME..BedtimePolicies.MAX_WAKE_CHIME_VOLUME,
+                                                colors = SliderDefaults.colors(
+                                                    thumbColor = AmberGlow,
+                                                    activeTrackColor = AmberGlow,
+                                                    inactiveTrackColor = OledBorder
+                                                )
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "432Hz Dawn Chime Preview (5s)",
+                                                    fontSize = 11.sp,
+                                                    color = TextMutedWarm
+                                                )
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (isPreviewingChime) {
+                                                            CircadianSoundEngine.stop()
+                                                            isPreviewingChime = false
+                                                        } else {
+                                                            isPreviewingChime = true
+                                                            CircadianSoundEngine.previewWakeChime(wakeChimeVolumeDraft) {
+                                                                isPreviewingChime = false
+                                                            }
+                                                        }
+                                                    },
+                                                    border = androidx.compose.foundation.BorderStroke(
+                                                        1.dp,
+                                                        if (isPreviewingChime) MintCalm else AmberGlow
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isPreviewingChime) "⏹️ STOP" else "🔔 TEST CHIME",
+                                                        fontSize = 11.sp,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isPreviewingChime) MintCalm else AmberGlow
+                                                    )
+                                                }
+                                            }
                                             if (sensorData.telemetryTotalFailures > 0) {
                                                 Spacer(modifier = Modifier.height(10.dp))
                                                 Text(
@@ -870,6 +966,11 @@ class MainActivity : ComponentActivity() {
                                             onClick = {
                                                 val saved = SleepSensorManager.setTelemetryEndpointOverride(context, endpointDraft)
                                                 SleepSensorManager.setTelemetrySigningSecret(context, secretDraft)
+                                                savedWakeChimeVolume = SleepSensorManager.setWakeChimeVolume(context, wakeChimeVolumeDraft)
+                                                if (isPreviewingChime) {
+                                                    CircadianSoundEngine.stop()
+                                                    isPreviewingChime = false
+                                                }
                                                 savedEndpointOverride = saved
                                                 hasSavedSecret = SleepSensorManager.getTelemetrySigningSecret(context).isNotEmpty()
                                                 showEndpointDialog = false
@@ -884,16 +985,33 @@ class MainActivity : ComponentActivity() {
                                                 onClick = {
                                                     SleepSensorManager.setTelemetryEndpointOverride(context, "")
                                                     SleepSensorManager.setTelemetrySigningSecret(context, "")
+                                                    savedWakeChimeVolume = SleepSensorManager.setWakeChimeVolume(
+                                                        context,
+                                                        BedtimePolicies.DEFAULT_WAKE_CHIME_VOLUME
+                                                    )
+                                                    if (isPreviewingChime) {
+                                                        CircadianSoundEngine.stop()
+                                                        isPreviewingChime = false
+                                                    }
                                                     savedEndpointOverride = ""
                                                     endpointDraft = ""
                                                     secretDraft = ""
+                                                    wakeChimeVolumeDraft = savedWakeChimeVolume
                                                     hasSavedSecret = SleepSensorManager.getTelemetrySigningSecret(context).isNotEmpty()
                                                     showEndpointDialog = false
                                                 }
                                             ) {
                                                 Text("RESET", color = AmberGlow)
                                             }
-                                            TextButton(onClick = { showEndpointDialog = false }) {
+                                            TextButton(
+                                                onClick = {
+                                                    if (isPreviewingChime) {
+                                                        CircadianSoundEngine.stop()
+                                                        isPreviewingChime = false
+                                                    }
+                                                    showEndpointDialog = false
+                                                }
+                                            ) {
                                                 Text("CANCEL", color = TextMutedWarm)
                                             }
                                         }

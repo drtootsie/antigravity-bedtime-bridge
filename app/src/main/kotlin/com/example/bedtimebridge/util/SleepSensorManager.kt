@@ -600,6 +600,7 @@ object SleepSensorManager : SensorEventListener {
     private const val PREFS_NAME = "bedtime_bridge_prefs"
     private const val KEY_TELEMETRY_ENDPOINT_OVERRIDE = "telemetry_endpoint_override"
     private const val KEY_TELEMETRY_SIGNING_SECRET = "telemetry_signing_secret"
+    private const val KEY_WAKE_CHIME_VOLUME = "wake_chime_volume"
     private const val PENDING_QUEUE_FILE = "pending_telemetry_queue.jsonl"
     private val queueLock = Any()
     private val telemetryStatusLock = Any()
@@ -669,6 +670,22 @@ object SleepSensorManager : SensorEventListener {
             .putString(KEY_TELEMETRY_SIGNING_SECRET, normalized)
             .apply()
         return normalized
+    }
+
+    fun getWakeChimeVolume(context: Context?): Float {
+        val ctx = context ?: appContext ?: return BedtimePolicies.DEFAULT_WAKE_CHIME_VOLUME
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat(KEY_WAKE_CHIME_VOLUME, BedtimePolicies.DEFAULT_WAKE_CHIME_VOLUME)
+        return BedtimePolicies.clampWakeChimeVolume(raw)
+    }
+
+    fun setWakeChimeVolume(context: Context, volume: Float): Float {
+        val clamped = BedtimePolicies.clampWakeChimeVolume(volume)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putFloat(KEY_WAKE_CHIME_VOLUME, clamped)
+            .apply()
+        return clamped
     }
 
     @Volatile
