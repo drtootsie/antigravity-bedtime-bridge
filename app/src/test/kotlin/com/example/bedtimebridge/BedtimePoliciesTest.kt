@@ -311,4 +311,38 @@ class BedtimePoliciesTest {
         assertEquals(0.22f, BedtimePolicies.clampWakeChimeVolume(0.22f), 0.0001f)
         assertEquals(BedtimePolicies.MAX_WAKE_CHIME_VOLUME, BedtimePolicies.clampWakeChimeVolume(0.95f), 0.0001f)
     }
+
+    @Test
+    fun telemetryRetryStatusTracksPendingCountAndLastSyncTimestamp() {
+        var status = TelemetryDeliveryStatus()
+        assertEquals(0, status.pendingQueueCount)
+        assertNull(status.lastSuccessfulSyncEpochMs)
+        assertEquals("Never", BedtimePolicies.formatLastSyncTimestamp(null))
+        assertEquals("Never", BedtimePolicies.formatLastSyncTimestamp(0L))
+        assertEquals(
+            "Queued: 0 • Last Pepper-GCP sync: Never",
+            BedtimePolicies.formatTelemetryRetryStatus(status.pendingQueueCount, status.lastSuccessfulSyncEpochMs)
+        )
+
+        status = BedtimePolicies.updatePendingTelemetryCount(status, -4)
+        assertEquals(0, status.pendingQueueCount)
+
+        status = BedtimePolicies.updatePendingTelemetryCount(status, 3)
+        status = BedtimePolicies.recordTelemetryFailure(status, "timeout")
+        assertEquals(3, status.pendingQueueCount)
+        assertEquals(1, status.consecutiveFailures)
+
+        val syncMs = 1_765_000_000_000L
+        status = BedtimePolicies.recordTelemetrySuccess(status, syncedAtEpochMs = syncMs)
+        assertEquals(0, status.consecutiveFailures)
+        assertEquals(3, status.pendingQueueCount)
+        assertEquals(syncMs, status.lastSuccessfulSyncEpochMs)
+
+        status = BedtimePolicies.updatePendingTelemetryCount(status, 0)
+        val expectedTs = BedtimePolicies.formatLastSyncTimestamp(syncMs, "UTC")
+        assertEquals(
+            "Queued: 0 • Last Pepper-GCP sync: $expectedTs",
+            BedtimePolicies.formatTelemetryRetryStatus(status.pendingQueueCount, status.lastSuccessfulSyncEpochMs, "UTC")
+        )
+    }
 }

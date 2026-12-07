@@ -815,7 +815,9 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 Text(
                                     text = if (sensorData.isTelemetryAlertActive) {
-                                        "⚠️ TELEMETRY ALERT (${sensorData.telemetryConsecutiveFailures}x FAIL)"
+                                        "⚠️ TELEMETRY ALERT (${sensorData.telemetryConsecutiveFailures}x FAIL • ${sensorData.pendingTelemetryCount} queued)"
+                                    } else if (sensorData.pendingTelemetryCount > 0) {
+                                        "⏳ mTLS RETRY QUEUE: ${sensorData.pendingTelemetryCount} pending"
                                     } else if (savedEndpointOverride.isNotEmpty()) {
                                         "⚙️ TELEMETRY OVERRIDE ACTIVE"
                                     } else if (hasSavedSecret) {
@@ -827,6 +829,7 @@ class MainActivity : ComponentActivity() {
                                     fontFamily = FontFamily.Monospace,
                                     color = when {
                                         sensorData.isTelemetryAlertActive -> AmberGlow
+                                        sensorData.pendingTelemetryCount > 0 -> AmberGlow
                                         savedEndpointOverride.isNotEmpty() -> MintCalm
                                         else -> TextMutedWarm
                                     }
@@ -949,6 +952,16 @@ class MainActivity : ComponentActivity() {
                                                     )
                                                 }
                                             }
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            Text(
+                                                text = BedtimePolicies.formatTelemetryRetryStatus(
+                                                    pendingCount = sensorData.pendingTelemetryCount,
+                                                    lastSuccessfulSyncEpochMs = sensorData.lastTelemetrySyncEpochMs
+                                                ),
+                                                fontSize = 11.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (sensorData.pendingTelemetryCount > 0) AmberGlow else MintCalm
+                                            )
                                             if (sensorData.telemetryTotalFailures > 0) {
                                                 Spacer(modifier = Modifier.height(10.dp))
                                                 Text(

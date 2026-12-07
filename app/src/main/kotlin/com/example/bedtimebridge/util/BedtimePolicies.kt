@@ -33,7 +33,9 @@ data class TelemetryDeliveryStatus(
     val consecutiveFailures: Int = 0,
     val totalFailures: Int = 0,
     val lastError: String? = null,
-    val isAlertActive: Boolean = false
+    val isAlertActive: Boolean = false,
+    val pendingQueueCount: Int = 0,
+    val lastSuccessfulSyncEpochMs: Long? = null
 )
 
 /**
@@ -107,11 +109,15 @@ object BedtimePolicies {
         return if (nonBlank.size <= maxEntries) nonBlank else nonBlank.takeLast(maxEntries)
     }
 
-    fun recordTelemetrySuccess(current: TelemetryDeliveryStatus): TelemetryDeliveryStatus {
+    fun recordTelemetrySuccess(
+        current: TelemetryDeliveryStatus,
+        syncedAtEpochMs: Long = System.currentTimeMillis()
+    ): TelemetryDeliveryStatus {
         return current.copy(
             consecutiveFailures = 0,
             lastError = null,
-            isAlertActive = false
+            isAlertActive = false,
+            lastSuccessfulSyncEpochMs = syncedAtEpochMs
         )
     }
 
@@ -122,12 +128,40 @@ object BedtimePolicies {
     ): TelemetryDeliveryStatus {
         val nextConsecutive = current.consecutiveFailures + 1
         val normalizedError = error.trim().ifEmpty { "Unknown telemetry delivery error" }
-        return TelemetryDeliveryStatus(
+        return current.copy(
             consecutiveFailures = nextConsecutive,
             totalFailures = current.totalFailures + 1,
             lastError = normalizedError,
             isAlertActive = nextConsecutive >= alertThreshold.coerceAtLeast(1)
         )
+    }
+
+    fun updatePendingTelemetryCount(
+        current: TelemetryDeliveryStatus,
+        pendingCount: Int
+    ): TelemetryDeliveryStatus {
+        return current.copy(pendingQueueCount = pendingCount.coerceAtLeast(0))
+    }
+
+    fun formatLastSyncTimestamp(
+        epochMs: Long?,
+        timeZoneId: String = "America/Chicago"
+    ): String {
+        if (epochMs == null || epochMs <= 0L) return "Never"
+        val formatter = java.text.SimpleDateFormat("MMM d, h:mm:ss a", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone(timeZoneId)
+        }
+        return formatter.format(java.util.Date(epochMs))
+    }
+
+    fun formatTelemetryRetryStatus(
+        pendingCount: Int,
+        lastSuccessfulSyncEpochMs: Long?,
+        timeZoneId: String = "America/Chicago"
+    ): String {
+        val safeCount = pendingCount.coerceAtLeast(0)
+        val syncLabel = formatLastSyncTimestamp(lastSuccessfulSyncEpochMs, timeZoneId)
+        return "Queued: $safeCount • Last Pepper-GCP sync: $syncLabel"
     }
 
     fun normalizeTelemetryEndpoint(rawUrl: String?): String? {
