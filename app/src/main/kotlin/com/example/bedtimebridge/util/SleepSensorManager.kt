@@ -55,7 +55,9 @@ data class SleepSensorData(
     val telemetryConsecutiveFailures: Int = 0,
     val telemetryTotalFailures: Int = 0,
     val telemetryLastError: String? = null,
-    val isTelemetryAlertActive: Boolean = false
+    val isTelemetryAlertActive: Boolean = false,
+    val pendingTelemetryCount: Int = 0,
+    val lastTelemetrySyncEpochMs: Long? = null
 )
 
 object SleepSensorManager : SensorEventListener {
@@ -104,6 +106,7 @@ object SleepSensorManager : SensorEventListener {
         if (isStarted) return
         appContext = context.applicationContext
         isStarted = true
+        restoreTelemetryDiagnostics(appContext!!)
 
         sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         sensorManager?.let { sm ->
@@ -601,15 +604,58 @@ object SleepSensorManager : SensorEventListener {
     private const val KEY_TELEMETRY_ENDPOINT_OVERRIDE = "telemetry_endpoint_override"
     private const val KEY_TELEMETRY_SIGNING_SECRET = "telemetry_signing_secret"
     private const val KEY_WAKE_CHIME_VOLUME = "wake_chime_volume"
+    private const val KEY_LAST_TELEMETRY_SYNC_EPOCH_MS = "last_telemetry_sync_epoch_ms"
     private const val PENDING_QUEUE_FILE = "pending_telemetry_queue.jsonl"
     private val queueLock = Any()
     private val telemetryStatusLock = Any()
     private var telemetryDeliveryStatus = TelemetryDeliveryStatus()
 
+    private fun restoreTelemetryDiagnostics(ctx: Context) {
+        val savedSyncMs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_TELEMETRY_SYNC_EPOCH_MS, 0L)
+            .takeIf { it > 0L }
+        val queuedCount = synchronized(queueLock) {
+            val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
+            if (queueFile.exists()) {
+                BedtimePolicies.capPendingTelemetryQueue(queueFile.readLines()).size
+            } else {
+                0
+            }
+        }
+        val updated = synchronized(telemetryStatusLock) {
+            telemetryDeliveryStatus = telemetryDeliveryStatus.copy(
+                pendingQueueCount = queuedCount,
+                lastSuccessfulSyncEpochMs = savedSyncMs
+            )
+            telemetryDeliveryStatus
+        }
+        _sensorData.value = _sensorData.value.copy(
+            pendingTelemetryCount = updated.pendingQueueCount,
+            lastTelemetrySyncEpochMs = updated.lastSuccessfulSyncEpochMs
+        )
+    }
+
+    private fun updatePendingQueueCount(count: Int) {
+        val updated = synchronized(telemetryStatusLock) {
+            telemetryDeliveryStatus = BedtimePolicies.updatePendingTelemetryCount(telemetryDeliveryStatus, count)
+            telemetryDeliveryStatus
+        }
+        _sensorData.value = _sensorData.value.copy(
+            pendingTelemetryCount = updated.pendingQueueCount
+        )
+    }
+
     private fun updateTelemetryDeliveryStatus(success: Boolean, error: String? = null) {
+        val nowMs = if (success) System.currentTimeMillis() else null
+        if (nowMs != null) {
+            appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                ?.edit()
+                ?.putLong(KEY_LAST_TELEMETRY_SYNC_EPOCH_MS, nowMs)
+                ?.apply()
+        }
         val updated = synchronized(telemetryStatusLock) {
             telemetryDeliveryStatus = if (success) {
-                BedtimePolicies.recordTelemetrySuccess(telemetryDeliveryStatus)
+                BedtimePolicies.recordTelemetrySuccess(telemetryDeliveryStatus, nowMs ?: System.currentTimeMillis())
             } else {
                 BedtimePolicies.recordTelemetryFailure(
                     telemetryDeliveryStatus,
@@ -622,7 +668,9 @@ object SleepSensorManager : SensorEventListener {
             telemetryConsecutiveFailures = updated.consecutiveFailures,
             telemetryTotalFailures = updated.totalFailures,
             telemetryLastError = updated.lastError,
-            isTelemetryAlertActive = updated.isAlertActive
+            isTelemetryAlertActive = updated.isAlertActive,
+            pendingTelemetryCount = updated.pendingQueueCount,
+            lastTelemetrySyncEpochMs = updated.lastSuccessfulSyncEpochMs
         )
         if (updated.isAlertActive) {
             Log.e(
@@ -765,6 +813,7 @@ object SleepSensorManager : SensorEventListener {
     private fun enqueuePendingTelemetry(jsonPayload: String) {
         val ctx = appContext ?: return
         if (jsonPayload.isBlank()) return
+        var newCount: Int? = null
         synchronized(queueLock) {
             try {
                 val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
@@ -773,10 +822,12 @@ object SleepSensorManager : SensorEventListener {
                 FileWriter(queueFile, false).use { fw ->
                     for (line in capped) fw.write(line + "\n")
                 }
+                newCount = capped.size
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to queue pending telemetry: ${e.message}")
             }
         }
+        newCount?.let { updatePendingQueueCount(it) }
     }
 
     private fun flushPendingTelemetry(endpoints: List<String>) {
@@ -788,6 +839,7 @@ object SleepSensorManager : SensorEventListener {
             lines = BedtimePolicies.capPendingTelemetryQueue(queueFile.readLines())
             if (lines.isEmpty()) {
                 queueFile.delete()
+                updatePendingQueueCount(0)
                 return
             }
             queueFile.delete()
@@ -801,6 +853,7 @@ object SleepSensorManager : SensorEventListener {
             }
         }
         if (remaining.isNotEmpty()) {
+            var finalCount = remaining.size
             synchronized(queueLock) {
                 val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
                 val existing = if (queueFile.exists()) queueFile.readLines() else emptyList()
@@ -808,7 +861,15 @@ object SleepSensorManager : SensorEventListener {
                 FileWriter(queueFile, false).use { fw ->
                     for (r in capped) fw.write(r + "\n")
                 }
+                finalCount = capped.size
             }
+            updatePendingQueueCount(finalCount)
+        } else {
+            val currentCount = synchronized(queueLock) {
+                val queueFile = File(ctx.filesDir, PENDING_QUEUE_FILE)
+                if (queueFile.exists()) BedtimePolicies.capPendingTelemetryQueue(queueFile.readLines()).size else 0
+            }
+            updatePendingQueueCount(currentCount)
         }
     }
 
