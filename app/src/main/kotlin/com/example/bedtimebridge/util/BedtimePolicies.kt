@@ -55,6 +55,44 @@ object BedtimePolicies {
     const val DEFAULT_FALLBACK_TELEMETRY_URL = "https://agy.pepperpancoast.com/api/bedtime/telemetry"
     const val TELEMETRY_FAILURE_ALERT_THRESHOLD = 3
     const val MAX_PENDING_TELEMETRY_QUEUE = 200
+    const val DEFAULT_WAKE_CHIME_VOLUME = 0.22f
+    const val MIN_WAKE_CHIME_VOLUME = 0.05f
+    const val MAX_WAKE_CHIME_VOLUME = 0.60f
+
+    fun clampWakeChimeVolume(volume: Float): Float {
+        return volume.coerceIn(MIN_WAKE_CHIME_VOLUME, MAX_WAKE_CHIME_VOLUME)
+    }
+
+    /**
+     * Returns remaining minutes until [wakeStartMinute] (default 7:15 AM),
+     * or 0 when already inside the OK_TO_WAKE window.
+     */
+    fun computeMinutesUntilWake(
+        hour24: Int,
+        minute: Int,
+        wakeStartMinute: Int = OK_TO_WAKE_START_MINUTE
+    ): Int {
+        if (resolveSleepClockPhase(hour24, minute) == SleepClockPhase.OK_TO_WAKE) {
+            return 0
+        }
+        val minuteOfDay = hour24 * 60 + minute
+        return if (minuteOfDay < wakeStartMinute) {
+            wakeStartMinute - minuteOfDay
+        } else {
+            (24 * 60 - minuteOfDay) + wakeStartMinute
+        }
+    }
+
+    fun formatWakeCountdown(minutesUntilWake: Int): String {
+        if (minutesUntilWake <= 0) return "Wake window active"
+        val hours = minutesUntilWake / 60
+        val mins = minutesUntilWake % 60
+        return when {
+            hours == 0 -> "${mins}m until wake"
+            mins == 0 -> "${hours}h until wake"
+            else -> "${hours}h ${mins}m until wake"
+        }
+    }
 
     /**
      * Filters blank lines and bounds the pending telemetry queue to the most recent

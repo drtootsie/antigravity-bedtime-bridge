@@ -286,4 +286,29 @@ class BedtimePoliciesTest {
         val underCap = BedtimePolicies.capPendingTelemetryQueue(listOf("{\"id\":1}", "{\"id\":2}"), maxEntries = 5)
         assertEquals(listOf("{\"id\":1}", "{\"id\":2}"), underCap)
     }
+
+    @Test
+    fun wakeCountdownComputesRemainingMinutesAndFormatsReadableLabel() {
+        assertEquals(735, BedtimePolicies.computeMinutesUntilWake(19, 0))
+        assertEquals(465, BedtimePolicies.computeMinutesUntilWake(23, 30))
+        assertEquals(435, BedtimePolicies.computeMinutesUntilWake(0, 0))
+        assertEquals(135, BedtimePolicies.computeMinutesUntilWake(5, 0))
+        assertEquals(1, BedtimePolicies.computeMinutesUntilWake(7, 14))
+        assertEquals(0, BedtimePolicies.computeMinutesUntilWake(7, 15))
+        assertEquals(0, BedtimePolicies.computeMinutesUntilWake(15, 0))
+
+        assertEquals("Wake window active", BedtimePolicies.formatWakeCountdown(0))
+        assertEquals("1m until wake", BedtimePolicies.formatWakeCountdown(1))
+        assertEquals("45m until wake", BedtimePolicies.formatWakeCountdown(45))
+        assertEquals("1h until wake", BedtimePolicies.formatWakeCountdown(60))
+        assertEquals("2h 15m until wake", BedtimePolicies.formatWakeCountdown(135))
+        assertEquals("12h 15m until wake", BedtimePolicies.formatWakeCountdown(735))
+    }
+
+    @Test
+    fun wakeChimeVolumeClampsToGentleBounds() {
+        assertEquals(BedtimePolicies.MIN_WAKE_CHIME_VOLUME, BedtimePolicies.clampWakeChimeVolume(0.0f), 0.0001f)
+        assertEquals(0.22f, BedtimePolicies.clampWakeChimeVolume(0.22f), 0.0001f)
+        assertEquals(BedtimePolicies.MAX_WAKE_CHIME_VOLUME, BedtimePolicies.clampWakeChimeVolume(0.95f), 0.0001f)
+    }
 }
