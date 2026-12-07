@@ -44,19 +44,57 @@ object CircadianSoundEngine {
     fun getCurrentVolume(): Float = currentVolume
     fun isCurrentlyPlaying(): Boolean = isPlaying
 
+    fun setVolume(volume: Float) {
+        currentVolume = BedtimePolicies.clampWakeChimeVolume(volume)
+    }
+
+    /**
+     * Plays a short gentle 432Hz Dawn Chimes preview at [volume] for [durationSeconds]
+     * so parents can verify the morning wake volume in settings.
+     */
+    fun previewWakeChime(
+        volume: Float,
+        durationSeconds: Int = 5,
+        onFinished: (() -> Unit)? = null
+    ) {
+        val clamped = BedtimePolicies.clampWakeChimeVolume(volume)
+        startSoundscape(
+            soundscape = CircadianSoundscape.DAWN_CHIMES,
+            timerMinutes = null,
+            initialVolume = clamped
+        )
+        val totalSec = durationSeconds.coerceAtLeast(1)
+        timerJob = scope.launch {
+            var remaining = totalSec
+            val startingVolume = currentVolume
+            while (isActive && isPlaying && remaining > 0) {
+                delay(1000L)
+                remaining--
+                if (remaining in 1..2) {
+                    currentVolume = (startingVolume * (remaining / 2.0f)).coerceAtLeast(0.001f)
+                }
+            }
+            if (isPlaying) {
+                stop()
+                onFinished?.invoke()
+            }
+        }
+    }
+
     /**
      * Starts the circadian audio with a designated sleep timer and automatic gentle fade-out.
      */
     fun startSoundscape(
         soundscape: CircadianSoundscape = CircadianSoundscape.DAWN_CHIMES,
         timerMinutes: Int? = 30, // null = infinite
+        initialVolume: Float = BedtimePolicies.DEFAULT_WAKE_CHIME_VOLUME,
         onTick: ((Int) -> Unit)? = null,
         onFinished: (() -> Unit)? = null
     ) {
         stop()
         activeSoundscape = soundscape
         isPlaying = true
-        currentVolume = 0.22f
+        currentVolume = BedtimePolicies.clampWakeChimeVolume(initialVolume)
 
         val sampleRate = 44100
         val bufferSize = AudioTrack.getMinBufferSize(
