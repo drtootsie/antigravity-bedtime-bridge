@@ -15,7 +15,11 @@ val telemetryMtlsPassword = localProps.getProperty("bedtime.telemetry.mtls.passw
 
 android {
   namespace = "com.example.bedtimebridge"
-  compileSdk = 36
+  compileSdk {
+    version = release(37) {
+      minorApiLevel = 2
+    }
+  }
   defaultConfig {
     applicationId = "com.example.bedtimebridge"
     minSdk = 26
