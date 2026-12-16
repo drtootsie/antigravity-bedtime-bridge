@@ -398,7 +398,7 @@ object SleepSensorManager : SensorEventListener {
                 }
             }
 
-            bleScanner?.startScan(filters, settings, scanCallback)
+            scanCallback?.let { bleScanner?.startScan(filters, settings, it) }
             isBleScanning = true
             Log.i(TAG, "BLE parent proximity scanner started with hardware offload (Oura 0x02b2 / RingConn MAC F8:79:99:C0:48:28)")
         } catch (e: Exception) {
