@@ -29,6 +29,9 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-cleanup: on-success
 
       - name: Run Kotlin JUnit 4 regression suite
         run: |
@@ -57,7 +60,7 @@ jobs:
         with:
           name: BedtimeBridge-v${{ steps.version.outputs.name }}
           path: BedtimeBridge.apk
-          retention-days: 90
+          retention-days: 7
 
       - name: Publish rolling latest GitHub Release
         if: github.event_name != 'pull_request'
