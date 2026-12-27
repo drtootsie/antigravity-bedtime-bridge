@@ -69,7 +69,7 @@ jobs:
         with:
           name: BedtimeBridge-v${{ steps.version.outputs.name }}
           path: BedtimeBridge.apk
-          retention-days: 3
+          retention-days: 1
 
       - name: Publish rolling latest GitHub Release
         if: github.event_name != 'pull_request'
