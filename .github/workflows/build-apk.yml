@@ -65,6 +65,7 @@ jobs:
           ls -lh BedtimeBridge.apk
 
       - name: Upload APK artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: BedtimeBridge-v${{ steps.version.outputs.name }}
