@@ -1,5 +1,6 @@
 package com.example.bedtimebridge
 
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,9 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1047,6 +1051,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private var cpuWakeLock: PowerManager.WakeLock? = null
+    private var lastKeepScreenOn: Boolean = false
+    private var lastSleepScreenActive: Boolean = false
+    private var lastIsWake: Boolean = false
 
     private fun checkAutoLaunchIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_AUTO_LAUNCH_SLEEP, false) == true) {
@@ -1070,6 +1077,9 @@ class MainActivity : ComponentActivity() {
             permissions.add(android.Manifest.permission.RECORD_AUDIO)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                permissions.add(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
             if (checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 permissions.add(android.Manifest.permission.READ_MEDIA_AUDIO)
             }
@@ -1088,7 +1098,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyPowerAndScreenPolicy(shouldKeepScreenOn: Boolean, isSleepScreenActive: Boolean, isWake: Boolean) {
+        lastKeepScreenOn = shouldKeepScreenOn
+        lastSleepScreenActive = isSleepScreenActive
+        lastIsWake = isWake
         Log.i(TAG, "applyPowerAndScreenPolicy: shouldKeepScreenOn=$shouldKeepScreenOn, isSleepScreenActive=$isSleepScreenActive, isWake=$isWake")
+        setImmersiveMode(isSleepScreenActive)
         if (shouldKeepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             acquireCpuLock()
@@ -1100,9 +1114,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun setImmersiveMode(enable: Boolean) {
+        try {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (enable) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to update immersive mode: ${e.message}")
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         checkChargingState()
+        if (lastKeepScreenOn || lastSleepScreenActive) {
+            applyPowerAndScreenPolicy(lastKeepScreenOn, lastSleepScreenActive, lastIsWake)
+        }
     }
 
     private fun acquireCpuLock() {
@@ -1133,9 +1165,29 @@ class MainActivity : ComponentActivity() {
 
     private var originalNotificationVolume: Int? = null
     private var originalRingVolume: Int? = null
+    private var previousInterruptionFilter: Int? = null
 
     private fun setBedsideSilence(enableSilence: Boolean) {
         try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null && nm.isNotificationPolicyAccessGranted) {
+                if (enableSilence) {
+                    if (previousInterruptionFilter == null) {
+                        previousInterruptionFilter = nm.currentInterruptionFilter
+                    }
+                    nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                    Log.i(TAG, "Bedside DND active: INTERRUPTION_FILTER_PRIORITY")
+                } else {
+                    previousInterruptionFilter?.let { prev ->
+                        nm.setInterruptionFilter(prev)
+                    }
+                    previousInterruptionFilter = null
+                    Log.i(TAG, "Bedside DND inactive: interruption filter restored")
+                }
+            } else if (enableSilence) {
+                Log.w(TAG, "DND policy access not granted; using stream mute fallback")
+            }
+
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
             if (enableSilence) {
                 if (originalNotificationVolume == null) {
