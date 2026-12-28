@@ -145,6 +145,7 @@ object TonieStoryEngine {
             }
 
             mediaPlayer = mp
+            attachSoftLimiter(mp.audioSessionId)
             startFadeIn(mp, targetGain)
             _playbackState.value = _playbackState.value.copy(
                 isPlaying = true,
